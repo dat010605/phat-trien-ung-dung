@@ -1,0 +1,707 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Kiến trúc hệ thống — DevSecOps Multi-Agent</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+  <style>
+    :root {
+      --bg: #0a0e1a;
+      --surface: #111827;
+      --surface2: #1a2235;
+      --border: #1e293b;
+      --text: #e2e8f0;
+      --muted: #64748b;
+      --blue: #3b82f6;
+      --purple: #8b5cf6;
+      --green: #10b981;
+      --orange: #f59e0b;
+      --red: #ef4444;
+      --cyan: #06b6d4;
+      --pink: #ec4899;
+      --yellow: #eab308;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Inter', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 32px 24px 60px;
+    }
+
+    /* ── Header ── */
+    .header {
+      text-align: center;
+      margin-bottom: 48px;
+    }
+    .header h1 {
+      font-size: 2.2rem;
+      font-weight: 800;
+      background: linear-gradient(135deg, #60a5fa, #a78bfa, #34d399);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      margin-bottom: 8px;
+    }
+    .header p {
+      color: var(--muted);
+      font-size: 1rem;
+    }
+    .badge {
+      display: inline-block;
+      background: linear-gradient(135deg, #1e3a5f, #312e81);
+      border: 1px solid #3b82f6;
+      color: #93c5fd;
+      font-size: 0.75rem;
+      font-weight: 600;
+      padding: 4px 12px;
+      border-radius: 20px;
+      margin-top: 8px;
+    }
+
+    /* ── Legend ── */
+    .legend {
+      display: flex;
+      gap: 20px;
+      justify-content: center;
+      flex-wrap: wrap;
+      margin-bottom: 40px;
+    }
+    .legend-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+    .legend-dot {
+      width: 12px; height: 12px;
+      border-radius: 3px;
+    }
+
+    /* ── Architecture Canvas ── */
+    .arch-container {
+      max-width: 1200px;
+      margin: 0 auto;
+    }
+
+    /* ── Sections ── */
+    .arch-row {
+      display: flex;
+      gap: 16px;
+      margin-bottom: 12px;
+      align-items: stretch;
+    }
+
+    .layer-label {
+      writing-mode: vertical-rl;
+      text-orientation: mixed;
+      transform: rotate(180deg);
+      font-size: 0.7rem;
+      font-weight: 700;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 28px;
+      padding: 8px 0;
+    }
+
+    .row-content {
+      flex: 1;
+      display: flex;
+      gap: 12px;
+      align-items: center;
+    }
+
+    /* ── Box styles ── */
+    .box {
+      border-radius: 12px;
+      border: 1px solid;
+      padding: 14px 18px;
+      flex: 1;
+      position: relative;
+      transition: transform 0.2s, box-shadow 0.2s;
+      cursor: default;
+    }
+    .box:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+    }
+    .box-title {
+      font-size: 0.8rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      margin-bottom: 4px;
+    }
+    .box-sub {
+      font-size: 0.72rem;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+    .box-icon {
+      font-size: 1.4rem;
+      margin-bottom: 6px;
+    }
+
+    /* Color variants */
+    .box-blue   { background: #0f1f3d; border-color: #1e40af; }
+    .box-blue   .box-title { color: #60a5fa; }
+    .box-purple { background: #1a0f3d; border-color: #5b21b6; }
+    .box-purple .box-title { color: #c4b5fd; }
+    .box-green  { background: #0a2a1a; border-color: #065f46; }
+    .box-green  .box-title { color: #34d399; }
+    .box-orange { background: #2a1800; border-color: #92400e; }
+    .box-orange .box-title { color: #fbbf24; }
+    .box-red    { background: #2a0a0a; border-color: #7f1d1d; }
+    .box-red    .box-title { color: #f87171; }
+    .box-cyan   { background: #021d26; border-color: #155e75; }
+    .box-cyan   .box-title { color: #22d3ee; }
+    .box-pink   { background: #2a0a1a; border-color: #831843; }
+    .box-pink   .box-title { color: #f472b6; }
+    .box-gray   { background: #111827; border-color: #374151; }
+    .box-gray   .box-title { color: #9ca3af; }
+    .box-yellow { background: #1a1500; border-color: #78350f; }
+    .box-yellow .box-title { color: #fcd34d; }
+
+    /* ── Arrow indicators ── */
+    .arrow {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 48px;
+      color: var(--muted);
+      font-size: 0.65rem;
+      text-align: center;
+    }
+    .arrow-line {
+      width: 2px;
+      background: linear-gradient(to bottom, #3b82f6, #8b5cf6);
+      flex: 1;
+      min-height: 20px;
+      border-radius: 1px;
+    }
+    .arrow-h {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      color: var(--muted);
+      font-size: 0.65rem;
+      white-space: nowrap;
+    }
+    .arrow-h-line {
+      height: 2px;
+      width: 30px;
+      background: linear-gradient(to right, #3b82f6, #8b5cf6);
+      border-radius: 1px;
+    }
+
+    /* ── Vertical connector ── */
+    .v-connector {
+      display: flex;
+      justify-content: center;
+      margin: 0 0 0;
+    }
+    .v-connector-line {
+      width: 2px;
+      height: 20px;
+      background: linear-gradient(to bottom, #3b82f6, #8b5cf6);
+      border-radius: 1px;
+    }
+
+    /* ── Section divider ── */
+    .section-divider {
+      border: none;
+      border-top: 1px dashed #1e293b;
+      margin: 16px 0;
+    }
+
+    /* ── Data flow labels ── */
+    .flow-label {
+      font-size: 0.62rem;
+      color: #8b5cf6;
+      font-weight: 600;
+      text-align: center;
+    }
+
+    /* ── Tag chips ── */
+    .tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-top: 6px;
+    }
+    .tag {
+      font-size: 0.6rem;
+      font-family: 'JetBrains Mono', monospace;
+      background: rgba(255,255,255,0.06);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 4px;
+      padding: 1px 6px;
+      color: var(--muted);
+    }
+
+    /* ── Data Flow Section ── */
+    .flow-section {
+      max-width: 1200px;
+      margin: 40px auto 0;
+    }
+    .flow-section h2 {
+      font-size: 1.1rem;
+      font-weight: 700;
+      color: var(--text);
+      margin-bottom: 20px;
+      padding-left: 4px;
+      border-left: 3px solid #3b82f6;
+      padding-left: 12px;
+    }
+    .flow-steps {
+      display: flex;
+      gap: 0;
+      align-items: flex-start;
+      flex-wrap: wrap;
+    }
+    .flow-step {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      flex: 1;
+      min-width: 120px;
+    }
+    .flow-step-box {
+      width: 100%;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      text-align: center;
+      font-size: 0.72rem;
+      position: relative;
+    }
+    .flow-step-num {
+      position: absolute;
+      top: -10px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #3b82f6;
+      color: white;
+      font-size: 0.65rem;
+      font-weight: 700;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .flow-step-icon { font-size: 1.2rem; margin: 8px 0 4px; }
+    .flow-step-label { font-weight: 600; color: var(--text); margin-bottom: 2px; }
+    .flow-step-desc { color: var(--muted); font-size: 0.65rem; }
+    .flow-arrow {
+      flex: 0 0 28px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #3b82f6;
+      font-size: 1rem;
+      margin-top: 32px;
+    }
+
+    /* ── Prompt Engineering Table ── */
+    .prompt-section {
+      max-width: 1200px;
+      margin: 40px auto 0;
+    }
+    .prompt-section h2 {
+      font-size: 1.1rem;
+      font-weight: 700;
+      color: var(--text);
+      margin-bottom: 20px;
+      padding-left: 12px;
+      border-left: 3px solid #8b5cf6;
+    }
+    .prompt-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+    }
+    .prompt-card {
+      background: var(--surface2);
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      padding: 18px;
+    }
+    .prompt-card-header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .prompt-card-icon { font-size: 1.4rem; }
+    .prompt-card-title { font-size: 0.85rem; font-weight: 700; }
+    .prompt-card-agent { font-size: 0.7rem; color: var(--muted); }
+    .prompt-feature {
+      display: flex;
+      align-items: flex-start;
+      gap: 6px;
+      font-size: 0.72rem;
+      color: var(--muted);
+      margin-bottom: 6px;
+      line-height: 1.4;
+    }
+    .prompt-feature-dot {
+      width: 6px; height: 6px;
+      border-radius: 50%;
+      margin-top: 4px;
+      flex-shrink: 0;
+    }
+    .dot-blue { background: #3b82f6; }
+    .dot-purple { background: #8b5cf6; }
+    .dot-green { background: #10b981; }
+  </style>
+</head>
+<body>
+
+<div class="header">
+  <h1>🏗️ Kiến trúc Hệ thống</h1>
+  <p>DevSecOps Multi-Agent System — Luồng giao tiếp dữ liệu giữa các thành phần</p>
+  <span class="badge">Tuần 4 — Thiết kế kiến trúc</span>
+</div>
+
+<div class="legend">
+  <div class="legend-item"><div class="legend-dot" style="background:#3b82f6"></div> External Trigger</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#06b6d4"></div> API Gateway</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#8b5cf6"></div> AI Agents</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#10b981"></div> Core Services</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#f59e0b"></div> Storage</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#ec4899"></div> Output</div>
+</div>
+
+<div class="arch-container">
+
+  <!-- ── LAYER 1: External Input ── -->
+  <div class="arch-row">
+    <div class="layer-label">INPUT</div>
+    <div class="row-content">
+      <div class="box box-blue" style="flex:1.5">
+        <div class="box-icon">🐙</div>
+        <div class="box-title">GitHub Repository</div>
+        <div class="box-sub">Developer mở Pull Request trên GitHub/GitLab → trigger webhook event</div>
+        <div class="tags"><span class="tag">pull_request.opened</span><span class="tag">synchronize</span></div>
+      </div>
+      <div class="arrow-h">
+        <div class="arrow-h-line"></div>
+        <span>webhook</span>
+        <div class="arrow-h-line"></div>
+        ➜
+      </div>
+      <div class="box box-cyan" style="flex:1">
+        <div class="box-icon">🔌</div>
+        <div class="box-title">Webhook Handler</div>
+        <div class="box-sub">Xác thực HMAC-SHA256. Nhận PR metadata + code diff</div>
+        <div class="tags"><span class="tag">POST /webhook/github</span><span class="tag">X-Hub-Signature-256</span></div>
+      </div>
+      <div class="arrow-h">
+        <div class="arrow-h-line"></div>
+        <span>REST</span>
+        <div class="arrow-h-line"></div>
+        ➜
+      </div>
+      <div class="box box-blue" style="flex:1">
+        <div class="box-icon">🧪</div>
+        <div class="box-title">Mock Reviewer</div>
+        <div class="box-sub">Chạy review không cần GitHub thật (MOCK_MODE=true)</div>
+        <div class="tags"><span class="tag">POST /review/mock</span><span class="tag">dev mode</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="v-connector"><div class="v-connector-line"></div></div>
+  <div class="flow-label">PR Info + Code Diff → Orchestrator</div>
+  <div class="v-connector"><div class="v-connector-line"></div></div>
+
+  <!-- ── LAYER 2: Orchestrator ── -->
+  <div class="arch-row">
+    <div class="layer-label">CORE</div>
+    <div class="row-content">
+      <div class="box box-green" style="flex:1">
+        <div class="box-icon">🎯</div>
+        <div class="box-title">Orchestrator</div>
+        <div class="box-sub">Điều phối 3 Agent chạy SONG SONG (asyncio.gather). Tổng hợp kết quả và tính điểm.</div>
+        <div class="tags"><span class="tag">asyncio.gather()</span><span class="tag">parallel</span><span class="tag">error isolation</span></div>
+      </div>
+      <div class="arrow-h" style="flex:0 0 60px; justify-content:center; flex-direction:column; gap:8px; text-align:center; font-size:0.6rem; color:#8b5cf6">
+        ↙&nbsp;&nbsp;↓&nbsp;&nbsp;↘
+        <br/>song song
+      </div>
+      <div style="flex:2.5; display:flex; flex-direction:column; gap:10px;">
+        <!-- 3 agents side by side -->
+        <div style="display:flex; gap:10px;">
+          <div class="box box-purple" style="flex:1">
+            <div class="box-icon">🔍</div>
+            <div class="box-title">Agent 1 — Reviewer</div>
+            <div class="box-sub">Phân tích lỗi logic, code smell, best practice vi phạm, hiệu năng.</div>
+            <div class="tags"><span class="tag">temp=0.2</span><span class="tag">JSON output</span></div>
+          </div>
+          <div class="box box-red" style="flex:1">
+            <div class="box-icon">🛡️</div>
+            <div class="box-title">Agent 2 — Security</div>
+            <div class="box-sub">Quét OWASP Top 10, CWE. SQL Injection, XSS, CSRF, Command Injection.</div>
+            <div class="tags"><span class="tag">temp=0.1</span><span class="tag">chain-of-thought</span></div>
+          </div>
+          <div class="box box-pink" style="flex:1">
+            <div class="box-icon">🧪</div>
+            <div class="box-title">Agent 3 — QA</div>
+            <div class="box-sub">Sinh Unit Test Python (pytest) + NodeJS (Jest). AAA Pattern. Chạy sandbox.</div>
+            <div class="tags"><span class="tag">temp=0.3</span><span class="tag">subprocess</span></div>
+          </div>
+        </div>
+        <div style="display:flex; gap:10px; font-size:0.62rem; color:#8b5cf6; justify-content:space-around; padding:0 8px">
+          <span>↓ issues[]</span>
+          <span>↓ vulnerabilities[]</span>
+          <span>↓ test_results[]</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="v-connector"><div class="v-connector-line"></div></div>
+  <div class="flow-label">Kết quả tổng hợp → Report Generator</div>
+  <div class="v-connector"><div class="v-connector-line"></div></div>
+
+  <!-- ── LAYER 3: Processing ── -->
+  <div class="arch-row">
+    <div class="layer-label">PROCESS</div>
+    <div class="row-content">
+      <div class="box box-green" style="flex:1">
+        <div class="box-icon">📊</div>
+        <div class="box-title">Score Calculator</div>
+        <div class="box-sub">Tính điểm tổng hợp (0–100):<br/>Code Quality ×30% + Security ×50% + Tests ×20%</div>
+        <div class="tags"><span class="tag">weighted avg</span></div>
+      </div>
+      <div class="arrow-h"><div class="arrow-h-line"></div>➜</div>
+      <div class="box box-green" style="flex:1.2">
+        <div class="box-icon">📝</div>
+        <div class="box-title">Report Generator</div>
+        <div class="box-sub">Tổng hợp Markdown report: summary, issues table, vuln details, test results, recommendation.</div>
+        <div class="tags"><span class="tag">Markdown</span><span class="tag">APPROVE/REJECT</span></div>
+      </div>
+      <div class="arrow-h"><div class="arrow-h-line"></div>➜</div>
+      <div class="box box-cyan" style="flex:1">
+        <div class="box-icon">💬</div>
+        <div class="box-title">GitHub Comment</div>
+        <div class="box-sub">Post comment lên PR. Tag reviewer. Label severity.</div>
+        <div class="tags"><span class="tag">PyGithub API</span><span class="tag">PR comment</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="v-connector"><div class="v-connector-line"></div></div>
+  <div class="flow-label">Lưu vào SQLite database</div>
+  <div class="v-connector"><div class="v-connector-line"></div></div>
+
+  <!-- ── LAYER 4: Storage ── -->
+  <div class="arch-row">
+    <div class="layer-label">STORAGE</div>
+    <div class="row-content">
+      <div class="box box-orange" style="flex:1">
+        <div class="box-icon">📋</div>
+        <div class="box-title">review_sessions</div>
+        <div class="box-sub">PR info, status, overall_score, timestamps</div>
+        <div class="tags"><span class="tag">SQLite</span></div>
+      </div>
+      <div class="box box-orange" style="flex:1">
+        <div class="box-icon">⚠️</div>
+        <div class="box-title">issues</div>
+        <div class="box-sub">Logic errors + security vulnerabilities, severity, CWE ID</div>
+        <div class="tags"><span class="tag">SQLite</span></div>
+      </div>
+      <div class="box box-orange" style="flex:1">
+        <div class="box-icon">🧪</div>
+        <div class="box-title">test_results</div>
+        <div class="box-sub">Test code, pass/fail status, execution time, output</div>
+        <div class="tags"><span class="tag">SQLite</span></div>
+      </div>
+      <div class="box box-orange" style="flex:1">
+        <div class="box-icon">💬</div>
+        <div class="box-title">agent_conversations</div>
+        <div class="box-sub">Toàn bộ prompt + response để audit & transparency</div>
+        <div class="tags"><span class="tag">SQLite</span></div>
+      </div>
+      <div class="box box-yellow" style="flex:1">
+        <div class="box-icon">💡</div>
+        <div class="box-title">faq_entries</div>
+        <div class="box-sub">Knowledge base: lỗi phổ biến, ví dụ bad/good code</div>
+        <div class="tags"><span class="tag">upsert</span><span class="tag">occurrence_count</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="v-connector"><div class="v-connector-line"></div></div>
+  <div class="flow-label">REST API → Web Dashboard</div>
+  <div class="v-connector"><div class="v-connector-line"></div></div>
+
+  <!-- ── LAYER 5: Output ── -->
+  <div class="arch-row">
+    <div class="layer-label">OUTPUT</div>
+    <div class="row-content">
+      <div class="box box-pink" style="flex:2">
+        <div class="box-icon">📊</div>
+        <div class="box-title">Web Dashboard (Frontend)</div>
+        <div class="box-sub">HTML/CSS/JS — hiển thị sessions, issues, security vulns, test results, FAQ, thống kê</div>
+        <div class="tags"><span class="tag">GET /api/sessions</span><span class="tag">GET /api/statistics</span><span class="tag">GET /api/faqs</span></div>
+      </div>
+      <div class="box box-blue" style="flex:1">
+        <div class="box-icon">📚</div>
+        <div class="box-title">API Docs (Swagger)</div>
+        <div class="box-sub">FastAPI tự động tạo tài liệu API tương tác</div>
+        <div class="tags"><span class="tag">GET /docs</span><span class="tag">OpenAPI 3.0</span></div>
+      </div>
+      <div class="box box-cyan" style="flex:1">
+        <div class="box-icon">🩺</div>
+        <div class="box-title">Health Check</div>
+        <div class="box-sub">Giám sát trạng thái hệ thống, mode, AI model</div>
+        <div class="tags"><span class="tag">GET /health</span></div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<!-- ── Data Flow ── -->
+<div class="flow-section">
+  <h2>🔄 Luồng Dữ Liệu Chi Tiết</h2>
+  <div class="flow-steps">
+    <div class="flow-step">
+      <div class="flow-step-box">
+        <div class="flow-step-num">1</div>
+        <div class="flow-step-icon">🐙</div>
+        <div class="flow-step-label">GitHub Event</div>
+        <div class="flow-step-desc">PR mở/cập nhật → POST webhook đến /webhook/github</div>
+      </div>
+    </div>
+    <div class="flow-arrow">→</div>
+    <div class="flow-step">
+      <div class="flow-step-box">
+        <div class="flow-step-num">2</div>
+        <div class="flow-step-icon">🔐</div>
+        <div class="flow-step-label">Verify & Parse</div>
+        <div class="flow-step-desc">Xác thực HMAC chữ ký, parse PR metadata</div>
+      </div>
+    </div>
+    <div class="flow-arrow">→</div>
+    <div class="flow-step">
+      <div class="flow-step-box">
+        <div class="flow-step-num">3</div>
+        <div class="flow-step-icon">📥</div>
+        <div class="flow-step-label">Fetch Diff</div>
+        <div class="flow-step-desc">Lấy code diff từ GitHub API (hoặc mock)</div>
+      </div>
+    </div>
+    <div class="flow-arrow">→</div>
+    <div class="flow-step">
+      <div class="flow-step-box">
+        <div class="flow-step-num">4</div>
+        <div class="flow-step-icon">⚡</div>
+        <div class="flow-step-label">Parallel Agents</div>
+        <div class="flow-step-desc">3 Agent chạy song song qua asyncio.gather()</div>
+      </div>
+    </div>
+    <div class="flow-arrow">→</div>
+    <div class="flow-step">
+      <div class="flow-step-box">
+        <div class="flow-step-num">5</div>
+        <div class="flow-step-icon">🤖</div>
+        <div class="flow-step-label">Gemini AI</div>
+        <div class="flow-step-desc">Mỗi agent gọi Gemini API với System Prompt chuyên biệt</div>
+      </div>
+    </div>
+    <div class="flow-arrow">→</div>
+    <div class="flow-step">
+      <div class="flow-step-box">
+        <div class="flow-step-num">6</div>
+        <div class="flow-step-icon">📊</div>
+        <div class="flow-step-label">Aggregate</div>
+        <div class="flow-step-desc">Tổng hợp kết quả, tính weighted score (30/50/20%)</div>
+      </div>
+    </div>
+    <div class="flow-arrow">→</div>
+    <div class="flow-step">
+      <div class="flow-step-box">
+        <div class="flow-step-num">7</div>
+        <div class="flow-step-icon">💾</div>
+        <div class="flow-step-label">Persist</div>
+        <div class="flow-step-desc">Lưu sessions, issues, tests, conversations vào SQLite</div>
+      </div>
+    </div>
+    <div class="flow-arrow">→</div>
+    <div class="flow-step">
+      <div class="flow-step-box">
+        <div class="flow-step-num">8</div>
+        <div class="flow-step-icon">📝</div>
+        <div class="flow-step-label">Report & Notify</div>
+        <div class="flow-step-desc">Sinh Markdown report, post comment lên GitHub PR</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ── Prompt Engineering ── -->
+<div class="prompt-section">
+  <h2>🧠 Prompt Engineering — Kịch bản ngữ cảnh (Tuần 4)</h2>
+  <div class="prompt-grid">
+    <div class="prompt-card">
+      <div class="prompt-card-header">
+        <div class="prompt-card-icon">🔍</div>
+        <div>
+          <div class="prompt-card-title" style="color:#c4b5fd">Agent 1 — Code Reviewer</div>
+          <div class="prompt-card-agent">temperature=0.2 | JSON output</div>
+        </div>
+      </div>
+      <div class="prompt-feature"><div class="prompt-feature-dot dot-blue"></div>Phân loại 4 nhóm: Logic Error, Code Smell, Best Practice, Performance</div>
+      <div class="prompt-feature"><div class="prompt-feature-dot dot-blue"></div>Yêu cầu code snippet + fix suggestion cụ thể</div>
+      <div class="prompt-feature"><div class="prompt-feature-dot dot-blue"></div>Phân loại severity: critical/high/medium/low/info</div>
+      <div class="prompt-feature"><div class="prompt-feature-dot dot-blue"></div>Chỉ báo cáo issues THỰC SỰ có trong code</div>
+      <div class="prompt-feature"><div class="prompt-feature-dot dot-blue"></div>Ghi nhận điểm tốt (positive_notes) để khuyến khích</div>
+    </div>
+    <div class="prompt-card">
+      <div class="prompt-card-header">
+        <div class="prompt-card-icon">🛡️</div>
+        <div>
+          <div class="prompt-card-title" style="color:#f87171">Agent 2 — Security Specialist</div>
+          <div class="prompt-card-agent">temperature=0.1 | OWASP Top 10 2021</div>
+        </div>
+      </div>
+      <div class="prompt-feature"><div class="prompt-feature-dot dot-purple"></div>OWASP A01-A10 + CSRF + Path Traversal đầy đủ</div>
+      <div class="prompt-feature"><div class="prompt-feature-dot dot-purple"></div>Chain-of-thought: theo dõi luồng dữ liệu user input → output</div>
+      <div class="prompt-feature"><div class="prompt-feature-dot dot-purple"></div>Attack scenario thực tế (kẻ tấn công làm gì cụ thể)</div>
+      <div class="prompt-feature"><div class="prompt-feature-dot dot-purple"></div>CWE ID chính xác + OWASP category</div>
+      <div class="prompt-feature"><div class="prompt-feature-dot dot-purple"></div>Fix suggestion kèm code mẫu an toàn</div>
+      <div class="prompt-feature"><div class="prompt-feature-dot dot-purple"></div>CWE → FAQ Knowledge Base (8 entries)</div>
+    </div>
+    <div class="prompt-card">
+      <div class="prompt-card-header">
+        <div class="prompt-card-icon">🧪</div>
+        <div>
+          <div class="prompt-card-title" style="color:#f472b6">Agent 3 — QA Engineer</div>
+          <div class="prompt-card-agent">temperature=0.3 | pytest + Jest</div>
+        </div>
+      </div>
+      <div class="prompt-feature"><div class="prompt-feature-dot dot-green"></div>AAA Pattern: Arrange-Act-Assert</div>
+      <div class="prompt-feature"><div class="prompt-feature-dot dot-green"></div>3 loại test: Happy Path + Edge Case + Error Case</div>
+      <div class="prompt-feature"><div class="prompt-feature-dot dot-green"></div>Python: pytest + unittest.mock + parametrize</div>
+      <div class="prompt-feature"><div class="prompt-feature-dot dot-green"></div>NodeJS: Jest + jest.fn() + async/await</div>
+      <div class="prompt-feature"><div class="prompt-feature-dot dot-green"></div>Language auto-detection trong code diff</div>
+      <div class="prompt-feature"><div class="prompt-feature-dot dot-green"></div>Sandbox execution (tempfile subprocess)</div>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>

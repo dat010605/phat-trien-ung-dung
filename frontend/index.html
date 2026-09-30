@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DevSecOps Multi-Agent Dashboard</title>
+  <meta name="description" content="Hệ thống tự động hóa Code Review và kiểm thử bảo mật bằng Multi-Agent AI - Dashboard quản lý và theo dõi kết quả phân tích" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/dashboard.css" />
+</head>
+<body>
+  <!-- ===== SIDEBAR ===== -->
+  <nav class="sidebar" id="sidebar">
+    <div class="sidebar-logo">
+      <div class="logo-icon">🤖</div>
+      <div class="logo-text">
+        <span class="logo-title">DevSecOps</span>
+        <span class="logo-sub">Multi-Agent System</span>
+      </div>
+    </div>
+
+    <ul class="sidebar-nav">
+      <li class="nav-item active" data-page="dashboard" onclick="navigate('dashboard', this)">
+        <span class="nav-icon">📊</span>
+        <span class="nav-label">Dashboard</span>
+      </li>
+      <li class="nav-item" data-page="sessions" onclick="navigate('sessions', this)">
+        <span class="nav-icon">🔍</span>
+        <span class="nav-label">Review Sessions</span>
+        <span class="nav-badge" id="badge-sessions">0</span>
+      </li>
+      <li class="nav-item" data-page="security" onclick="navigate('security', this)">
+        <span class="nav-icon">🛡️</span>
+        <span class="nav-label">Security Issues</span>
+      </li>
+      <li class="nav-item" data-page="tests" onclick="navigate('tests', this)">
+        <span class="nav-icon">🧪</span>
+        <span class="nav-label">Test Results</span>
+      </li>
+      <li class="nav-item" data-page="faq" onclick="navigate('faq', this)">
+        <span class="nav-icon">💡</span>
+        <span class="nav-label">FAQ & Knowledge</span>
+      </li>
+    </ul>
+
+    <div class="sidebar-footer">
+      <div class="status-dot" id="api-status-dot"></div>
+      <span id="api-status-text">Đang kết nối...</span>
+    </div>
+  </nav>
+
+  <!-- ===== MAIN CONTENT ===== -->
+  <main class="main-content">
+    <!-- TOP BAR -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <button class="btn-icon" id="sidebar-toggle" onclick="toggleSidebar()" aria-label="Toggle sidebar">☰</button>
+        <h1 class="page-title" id="page-title">Dashboard Tổng Quan</h1>
+      </div>
+      <div class="topbar-right">
+        <button class="btn-primary" id="btn-run-mock" onclick="runMockReview()">
+          <span>▶</span> Chạy Mock Review
+        </button>
+        <div class="refresh-btn" onclick="refreshData()" title="Làm mới dữ liệu">🔄</div>
+      </div>
+    </header>
+
+    <!-- ===== PAGE: DASHBOARD ===== -->
+    <div id="page-dashboard" class="page active">
+      <!-- Stats Cards -->
+      <div class="stats-grid">
+        <div class="stat-card card-blue">
+          <div class="stat-icon">📝</div>
+          <div class="stat-info">
+            <div class="stat-value" id="stat-total-sessions">—</div>
+            <div class="stat-label">Tổng Reviews</div>
+          </div>
+          <div class="stat-trend" id="trend-sessions"></div>
+        </div>
+        <div class="stat-card card-orange">
+          <div class="stat-icon">⚠️</div>
+          <div class="stat-info">
+            <div class="stat-value" id="stat-total-issues">—</div>
+            <div class="stat-label">Tổng Issues</div>
+          </div>
+        </div>
+        <div class="stat-card card-green">
+          <div class="stat-icon">✅</div>
+          <div class="stat-info">
+            <div class="stat-value" id="stat-passed-tests">—</div>
+            <div class="stat-label">Tests Passed</div>
+          </div>
+        </div>
+        <div class="stat-card card-purple">
+          <div class="stat-icon">📈</div>
+          <div class="stat-info">
+            <div class="stat-value" id="stat-avg-score">—</div>
+            <div class="stat-label">Avg Score</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Recent Sessions Table -->
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">📋 Review Sessions Gần Đây</h2>
+          <button class="btn-text" onclick="navigate('sessions', document.querySelector('[data-page=sessions]'))">Xem tất cả →</button>
+        </div>
+        <div class="table-wrapper">
+          <table class="data-table" id="recent-sessions-table">
+            <thead>
+              <tr>
+                <th>PR</th>
+                <th>Tiêu đề</th>
+                <th>Tác giả</th>
+                <th>Score</th>
+                <th>Trạng thái</th>
+                <th>Thời gian</th>
+                <th>Chi tiết</th>
+              </tr>
+            </thead>
+            <tbody id="recent-sessions-body">
+              <tr><td colspan="7" class="empty-row"><div class="spinner"></div> Đang tải...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Agent Explanation Cards -->
+      <div class="agents-grid">
+        <div class="agent-card agent-reviewer">
+          <div class="agent-icon">🔍</div>
+          <h3>Agent 1 — Code Reviewer</h3>
+          <p>Phân tích lỗi logic, code smell, vi phạm best practice trong Pull Request. Đánh giá chất lượng code tổng thể.</p>
+          <div class="agent-tags">
+            <span class="tag">Logic Errors</span>
+            <span class="tag">Code Smell</span>
+            <span class="tag">Best Practice</span>
+          </div>
+        </div>
+        <div class="agent-card agent-security">
+          <div class="agent-icon">🛡️</div>
+          <h3>Agent 2 — Security Specialist</h3>
+          <p>Quét lỗ hổng bảo mật theo OWASP Top 10. Phát hiện SQL Injection, XSS, CSRF và các rủi ro bảo mật nghiêm trọng.</p>
+          <div class="agent-tags">
+            <span class="tag">OWASP Top 10</span>
+            <span class="tag">CWE</span>
+            <span class="tag">CVE</span>
+          </div>
+        </div>
+        <div class="agent-card agent-qa">
+          <div class="agent-icon">🧪</div>
+          <h3>Agent 3 — QA Engineer</h3>
+          <p>Tự động sinh Unit Test bằng Python (pytest) và chạy trong sandbox an toàn. Ước tính test coverage.</p>
+          <div class="agent-tags">
+            <span class="tag">pytest</span>
+            <span class="tag">Unit Test</span>
+            <span class="tag">Coverage</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== PAGE: SESSIONS ===== -->
+    <div id="page-sessions" class="page">
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">🔍 Tất cả Review Sessions</h2>
+          <div class="search-box">
+            <input type="text" id="search-sessions" placeholder="Tìm kiếm PR..." oninput="filterSessions(this.value)" />
+          </div>
+        </div>
+        <div class="table-wrapper">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>PR#</th>
+                <th>Tiêu đề PR</th>
+                <th>Repo</th>
+                <th>Tác giả</th>
+                <th>Score</th>
+                <th>Trạng thái</th>
+                <th>Thời gian</th>
+                <th>Hành động</th>
+              </tr>
+            </thead>
+            <tbody id="all-sessions-body">
+              <tr><td colspan="8" class="empty-row"><div class="spinner"></div> Đang tải...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== PAGE: SECURITY ===== -->
+    <div id="page-security" class="page">
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">🛡️ Security Vulnerabilities</h2>
+          <div class="filter-group">
+            <button class="filter-btn active" onclick="filterSeverity('all', this)" id="filter-all">Tất cả</button>
+            <button class="filter-btn critical" onclick="filterSeverity('critical', this)">Critical</button>
+            <button class="filter-btn high" onclick="filterSeverity('high', this)">High</button>
+            <button class="filter-btn medium" onclick="filterSeverity('medium', this)">Medium</button>
+            <button class="filter-btn low" onclick="filterSeverity('low', this)">Low</button>
+          </div>
+        </div>
+        <div id="security-issues-list" class="issues-list">
+          <div class="empty-state">Chọn một session để xem security issues</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== PAGE: TESTS ===== -->
+    <div id="page-tests" class="page">
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">🧪 Test Results</h2>
+        </div>
+        <div id="test-results-list" class="issues-list">
+          <div class="empty-state">Chọn một session để xem test results</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== PAGE: FAQ ===== -->
+    <div id="page-faq" class="page">
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">💡 FAQ & Knowledge Base</h2>
+          <div class="filter-group">
+            <button class="filter-btn active" onclick="filterFaq('all', this)">Tất cả</button>
+            <button class="filter-btn" onclick="filterFaq('security', this)">Security</button>
+            <button class="filter-btn" onclick="filterFaq('logic', this)">Logic</button>
+            <button class="filter-btn" onclick="filterFaq('testing', this)">Testing</button>
+          </div>
+        </div>
+        <div id="faq-list" class="faq-list">
+          <div class="spinner"></div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- ===== SESSION DETAIL MODAL ===== -->
+  <div class="modal-overlay" id="modal-overlay" onclick="closeModal()">
+    <div class="modal" id="session-modal" onclick="event.stopPropagation()">
+      <div class="modal-header">
+        <h2 id="modal-title">Chi tiết Review Session</h2>
+        <button class="modal-close" onclick="closeModal()">✕</button>
+      </div>
+      <div class="modal-body" id="modal-body">
+        <div class="spinner"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== TOAST NOTIFICATION ===== -->
+  <div class="toast" id="toast"></div>
+
+  <script src="/static/js/dashboard.js"></script>
+</body>
+</html>
