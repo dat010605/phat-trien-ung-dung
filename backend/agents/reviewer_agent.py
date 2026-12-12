@@ -13,7 +13,7 @@ import google.generativeai as genai
 from config import settings
 from core.prompts import REVIEWER_SYSTEM_PROMPT, REVIEWER_TASK_TEMPLATE
 
-genai.configure(api_key=settings.GEMINI_API_KEY)
+genai.configure(api_key=settings.GEMINI_API_KEY, transport="rest")
 
 
 class ReviewerAgent:

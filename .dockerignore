@@ -1,0 +1,12 @@
+.env
+*.db
+__pycache__/
+.git/
+.agents/
+logs/
+reports/
+*.docx
+*.pptx
+tests/
+demo_*
+test_*

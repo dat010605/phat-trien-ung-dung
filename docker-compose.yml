@@ -1,0 +1,13 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DEBUG: "false"
+    ports:
+      - "127.0.0.1:8000:8000"   # chỉ nginx/reverse proxy truy cập
+    volumes:
+      - data:/app/data
+volumes:
+  data:

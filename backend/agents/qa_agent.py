@@ -19,7 +19,7 @@ import google.generativeai as genai
 from config import settings
 from core.prompts import QA_SYSTEM_PROMPT, QA_TASK_TEMPLATE
 
-genai.configure(api_key=settings.GEMINI_API_KEY)
+genai.configure(api_key=settings.GEMINI_API_KEY, transport="rest")
 
 
 class QAAgent:

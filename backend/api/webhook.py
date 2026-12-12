@@ -2,7 +2,7 @@
 Webhook Handler - Nhận sự kiện từ GitHub khi có Pull Request mới
 Tuần 5: Kết nối GitHub API thật + Chạy Sequential Pipeline (Agent1 → Agent2)
 """
-from fastapi import APIRouter, Request, HTTPException, BackgroundTasks
+from fastapi import APIRouter, Depends, Request, HTTPException, BackgroundTasks
 from fastapi.responses import JSONResponse
 import json
 import sys
@@ -10,10 +10,13 @@ import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from config import settings
+from api.auth_routes import get_current_user_dep
 from core.github_client import GitHubClient
 from core.pipeline import SequentialPipeline, AgentContext
 from core.orchestrator import Orchestrator
 from core.mock_data import MOCK_PULL_REQUEST, MOCK_CODE_DIFF
+from core.async_queue import async_pr_queue
+from core.week10_logger import w10logger
 from database import crud
 from database.database import AsyncSessionLocal
 
@@ -185,12 +188,11 @@ async def github_webhook(request: Request, background_tasks: BackgroundTasks):
     event_type = request.headers.get("X-GitHub-Event", "")
 
     # --- Xác thực chữ ký HMAC-SHA256 ---
-    if not settings.DEBUG:
-        if not GitHubClient.verify_webhook_signature(
-            payload_bytes, signature, settings.GITHUB_WEBHOOK_SECRET
-        ):
-            raise HTTPException(status_code=403,
-                                detail="Invalid webhook signature - request bị từ chối")
+    if not GitHubClient.verify_webhook_signature(
+        payload_bytes, signature, settings.GITHUB_WEBHOOK_SECRET
+    ):
+        raise HTTPException(status_code=403,
+                            detail="Invalid webhook signature - request bị từ chối")
 
     # --- Chỉ xử lý Pull Request events ---
     if event_type != "pull_request":
@@ -222,49 +224,56 @@ async def github_webhook(request: Request, background_tasks: BackgroundTasks):
             try:
                 gh = GitHubClient(repo=pr_info["repo"])
                 code_diff = gh.build_code_diff(pr_info["number"])
-                print(f"✅ [Webhook] Đã lấy diff từ GitHub API cho PR #{pr_info['number']}")
-            except Exception as e:
-                print(f"⚠️  [Webhook] Lỗi GitHub API, dùng mock: {e}")
-                code_diff = MOCK_CODE_DIFF
+            except Exception as e:  # không review bằng dữ liệu giả; GitHub sẽ cho redeliver
+                raise HTTPException(status_code=502, detail=f"Không lấy được diff từ GitHub: {e}")
 
-        # --- Chạy pipeline trong background ---
-        background_tasks.add_task(_run_week5_pipeline, pr_info, code_diff)
+        # --- Tối ưu hóa Tuần 10: Enqueue vào Async Queue (< 20ms response) ---
+        enqueue_res = await async_pr_queue.enqueue(pr_info, code_diff)
+        w10logger.success(f"[Webhook] Đã tiếp nhận PR #{pr_info['number']} vào Async Queue | Task: {enqueue_res['task_id']}")
 
         return {
-            "message": "✅ Sequential Pipeline đã được khởi động (Agent 1 → Agent 2)",
+            "message": "✅ Pull Request đã được tiếp nhận vào Hàng đợi Bất đồng bộ (Async Queue)",
+            "task_id": enqueue_res["task_id"],
+            "queue_position": enqueue_res["queue_position"],
+            "estimated_wait_seconds": enqueue_res["estimated_wait_seconds"],
             "pr_number": pr_info["number"],
             "pr_title": pr_info["title"],
             "mode": "mock" if settings.MOCK_MODE else "production",
         }
 
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 
 @webhook_router.post("/review/mock",
-                     summary="Test: Chạy pipeline với Mock PR (không cần GitHub thật)")
-async def run_mock_review(background_tasks: BackgroundTasks):
+                     summary="Test: Chạy pipeline với Mock PR qua Async Queue")
+@webhook_router.post("/api/review/mock-pr",
+                     summary="Test: Chạy pipeline với Mock PR qua Async Queue (Alias)")
+async def run_mock_review(_user=Depends(get_current_user_dep)):
     """
-    Endpoint test: Chạy Sequential Pipeline với dữ liệu mẫu.
-    Dùng để demo kết quả mà không cần Webhook từ GitHub.
+    Endpoint test: Đẩy Mock PR vào Hàng đợi Bất đồng bộ (Async Queue).
+    Dùng để demo kết quả mượt mà, phản hồi ngay lập tức.
     """
-    background_tasks.add_task(
-        _run_week5_pipeline,
+    enqueue_res = await async_pr_queue.enqueue(
         MOCK_PULL_REQUEST,
         MOCK_CODE_DIFF
     )
     return {
-        "message": "🚀 Sequential Pipeline đã khởi động (Mock Mode)",
+        "message": "🚀 Mock Pull Request đã được tiếp nhận vào Async Queue!",
+        "task_id": enqueue_res["task_id"],
+        "queue_position": enqueue_res["queue_position"],
         "pr_number": MOCK_PULL_REQUEST["number"],
         "pr_title": MOCK_PULL_REQUEST["title"],
-        "pipeline": "Agent 1 (Reviewer) → Agent 2 (Security)",
-        "note": "Xem kết quả tại GET /api/sessions sau khi hoàn thành (~30-60s)",
+        "pipeline": "Agent 1 (Reviewer) → Agent 2 (Security) → Agent 3 (QA) → Discussion",
+        "note": "Theo dõi tiến độ tại GET /api/queue/task/" + enqueue_res["task_id"],
     }
 
 
 @webhook_router.get("/webhook/test-connection",
                     summary="Kiểm tra kết nối GitHub API")
-async def test_github_connection():
+async def test_github_connection(_user=Depends(get_current_user_dep)):
     """
     Kiểm tra GitHub Token và kết nối API có hoạt động không.
     """

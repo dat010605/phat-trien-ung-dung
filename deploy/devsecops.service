@@ -1,0 +1,34 @@
+[Unit]
+Description=DevSecOps Multi-Agent System (FastAPI)
+After=network.target
+
+[Service]
+# Đổi thành username trên VPS của bạn (thường là ubuntu hoặc root)
+User=ubuntu
+Group=ubuntu
+
+# Đường dẫn thư mục dự án trên VPS
+WorkingDirectory=/home/ubuntu/devsecops-multiagent
+
+# Chạy uvicorn trong virtual environment
+ExecStart=/home/ubuntu/devsecops-multiagent/.venv/bin/uvicorn \
+    backend.main:app \
+    --host 127.0.0.1 \
+    --port 8000 \
+    --workers 1
+
+# Tự động restart nếu bị crash
+Restart=on-failure
+RestartSec=5s
+
+# Biến môi trường
+Environment="PYTHONPATH=/home/ubuntu/devsecops-multiagent"
+EnvironmentFile=/home/ubuntu/devsecops-multiagent/.env
+
+# Logging vào journald
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=devsecops
+
+[Install]
+WantedBy=multi-user.target

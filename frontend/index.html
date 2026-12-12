@@ -3,262 +3,677 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>DevSecOps Multi-Agent Dashboard</title>
-  <meta name="description" content="Hệ thống tự động hóa Code Review và kiểm thử bảo mật bằng Multi-Agent AI - Dashboard quản lý và theo dõi kết quả phân tích" />
+  <title>DevSecOps Multi-Agent Dashboard — Quản Trị & Review Tự Động</title>
+  <meta name="description" content="Hệ thống tự động hóa Code Review và kiểm thử bảo mật bằng Multi-Agent AI (Reviewer, Security, QA)" />
+  
+  <!-- Google Fonts: Inter & JetBrains Mono -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Chart.js CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <!-- Marked CDN for rendering Markdown Reports -->
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+
+  <!-- Custom Dashboard CSS -->
   <link rel="stylesheet" href="/static/css/dashboard.css" />
 </head>
-<body>
+<body class="bg-[#0b0f19] text-gray-100 flex min-h-screen">
+
   <!-- ===== SIDEBAR ===== -->
   <nav class="sidebar" id="sidebar">
     <div class="sidebar-logo">
       <div class="logo-icon">🤖</div>
       <div class="logo-text">
-        <span class="logo-title">DevSecOps</span>
-        <span class="logo-sub">Multi-Agent System</span>
+        <span class="logo-title font-bold text-white tracking-wide">DevSecOps AI</span>
+        <span class="logo-sub text-cyan-400 font-mono text-[10px]">Multi-Agent v11.0</span>
       </div>
     </div>
 
+    <!-- 4 MÀN HÌNH CHÍNH THEO ĐÚNG YÊU CẦU -->
     <ul class="sidebar-nav">
       <li class="nav-item active" data-page="dashboard" onclick="navigate('dashboard', this)">
         <span class="nav-icon">📊</span>
-        <span class="nav-label">Dashboard</span>
+        <span class="nav-label">1. Tổng Quan & Thống Kê</span>
       </li>
-      <li class="nav-item" data-page="sessions" onclick="navigate('sessions', this)">
-        <span class="nav-icon">🔍</span>
-        <span class="nav-label">Review Sessions</span>
-        <span class="nav-badge" id="badge-sessions">0</span>
+      <li class="nav-item" data-page="prs" onclick="navigate('prs', this)">
+        <span class="nav-icon">📑</span>
+        <span class="nav-label">2. Chi Tiết Pull Request</span>
+        <span class="nav-badge" id="badge-pr-count">0</span>
       </li>
-      <li class="nav-item" data-page="security" onclick="navigate('security', this)">
-        <span class="nav-icon">🛡️</span>
-        <span class="nav-label">Security Issues</span>
+      <li class="nav-item" data-page="history-chat" onclick="navigate('history-chat', this)">
+        <span class="nav-icon">💬</span>
+        <span class="nav-label">3. Lịch Sử & Chat Trực Tiếp</span>
       </li>
-      <li class="nav-item" data-page="tests" onclick="navigate('tests', this)">
-        <span class="nav-icon">🧪</span>
-        <span class="nav-label">Test Results</span>
-      </li>
-      <li class="nav-item" data-page="faq" onclick="navigate('faq', this)">
-        <span class="nav-icon">💡</span>
-        <span class="nav-label">FAQ & Knowledge</span>
+      <li class="nav-item" data-page="settings" onclick="navigate('settings', this)">
+        <span class="nav-icon">⚙️</span>
+        <span class="nav-label">4. Cấu Hình & Repositories</span>
       </li>
     </ul>
 
+    <div class="mt-auto px-4 py-3 border-t border-gray-800">
+      <div class="text-[11px] text-gray-400 mb-1 font-mono">Tài khoản hiện tại:</div>
+      <div class="flex items-center gap-2">
+        <div class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></div>
+        <span class="text-xs font-semibold text-gray-200 truncate" id="sidebar-user-name">Trần An Toàn (Sec Lead)</span>
+      </div>
+      <div class="text-[10px] text-cyan-400 font-mono mt-0.5" id="sidebar-user-role">Security Lead / Admin</div>
+    </div>
+
     <div class="sidebar-footer">
       <div class="status-dot" id="api-status-dot"></div>
-      <span id="api-status-text">Đang kết nối...</span>
+      <span id="api-status-text">Đang kiểm tra API...</span>
     </div>
   </nav>
 
   <!-- ===== MAIN CONTENT ===== -->
-  <main class="main-content">
-    <!-- TOP BAR -->
-    <header class="topbar">
-      <div class="topbar-left">
-        <button class="btn-icon" id="sidebar-toggle" onclick="toggleSidebar()" aria-label="Toggle sidebar">☰</button>
-        <h1 class="page-title" id="page-title">Dashboard Tổng Quan</h1>
+  <main class="main-content flex-1 flex flex-col min-w-0">
+    <!-- Topbar -->
+    <header class="topbar sticky top-0 z-30 bg-[#111827]/90 backdrop-blur border-b border-gray-800 px-6 py-3 flex items-center justify-between">
+      <div class="topbar-left flex items-center gap-3">
+        <button class="btn-icon text-gray-400 hover:text-white" id="sidebar-toggle" onclick="toggleSidebar()" aria-label="Toggle sidebar">☰</button>
+        <h1 class="page-title text-base lg:text-lg font-bold text-white tracking-wide" id="page-title">Màn hình 1: Tổng Quan & Thống Kê</h1>
       </div>
-      <div class="topbar-right">
-        <button class="btn-primary" id="btn-run-mock" onclick="runMockReview()">
-          <span>▶</span> Chạy Mock Review
+      
+      <!-- Topbar Controls & Real Auth -->
+      <div class="topbar-right flex items-center gap-3">
+        <!-- Trạng thái đăng nhập thực tế -->
+        <div id="auth-user-pill" class="hidden items-center gap-2 bg-gray-900 border border-gray-700 rounded-lg px-2.5 py-1 text-xs">
+          <img id="topbar-user-avatar" src="" alt="avatar" class="w-5 h-5 rounded-full border border-cyan-500/50 hidden" />
+          <span class="text-gray-200 font-medium" id="topbar-user-name">User</span>
+          <span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-cyan-500/20 text-cyan-300" id="topbar-user-role">role</span>
+          <button onclick="logoutUser()" class="text-rose-400 hover:text-rose-300 ml-1 font-medium" title="Đăng xuất">Thoát</button>
+        </div>
+
+        <button id="btn-open-auth" class="btn-secondary text-xs flex items-center gap-1.5" onclick="openAuthModal('login')">
+          <span>🔐</span>
+          <span>Đăng nhập / Đăng ký</span>
         </button>
-        <div class="refresh-btn" onclick="refreshData()" title="Làm mới dữ liệu">🔄</div>
+
+        <!-- Nút đăng nhập thật bằng GitHub -->
+        <button id="btn-github-auth" class="btn-secondary text-xs flex items-center gap-1.5 border-gray-600 hover:border-cyan-500" onclick="openAuthModal('github')" title="Đăng nhập bằng tài khoản GitHub thật (OAuth2 / PAT)">
+          <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
+          <span class="hidden md:inline">GitHub</span>
+        </button>
+
+        <!-- Nút chạy thử PR Mock & Refresh -->
+        <button class="btn-primary text-xs" onclick="runMockReview()">
+          <span>▶</span> Quét PR Mới (Test)
+        </button>
+        <div class="refresh-btn cursor-pointer p-2 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-300" onclick="refreshData()" title="Làm mới dữ liệu">🔄</div>
       </div>
     </header>
 
-    <!-- ===== PAGE: DASHBOARD ===== -->
-    <div id="page-dashboard" class="page active">
-      <!-- Stats Cards -->
-      <div class="stats-grid">
-        <div class="stat-card card-blue">
-          <div class="stat-icon">📝</div>
-          <div class="stat-info">
-            <div class="stat-value" id="stat-total-sessions">—</div>
-            <div class="stat-label">Tổng Reviews</div>
-          </div>
-          <div class="stat-trend" id="trend-sessions"></div>
-        </div>
-        <div class="stat-card card-orange">
-          <div class="stat-icon">⚠️</div>
-          <div class="stat-info">
-            <div class="stat-value" id="stat-total-issues">—</div>
-            <div class="stat-label">Tổng Issues</div>
+    <!-- ══════════════════════════════════════════════════════ -->
+    <!-- MÀN HÌNH 1: TỔNG QUAN (DASHBOARD & THỐNG KÊ) -->
+    <!-- ══════════════════════════════════════════════════════ -->
+    <div id="page-dashboard" class="page active p-6 space-y-6">
+      <!-- 4 KPI Cards (Yêu cầu đề cương) -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="stat-card bg-[#161b22] border border-gray-800 p-5 rounded-xl flex items-center gap-4">
+          <div class="text-3xl p-3 bg-blue-500/10 rounded-lg text-blue-400">📝</div>
+          <div>
+            <div class="text-2xl font-bold text-blue-400 font-mono" id="stat-total-prs">—</div>
+            <div class="text-xs text-gray-400 uppercase tracking-wider font-medium">Tổng Pull Request Đã Quét</div>
           </div>
         </div>
-        <div class="stat-card card-green">
-          <div class="stat-icon">✅</div>
-          <div class="stat-info">
-            <div class="stat-value" id="stat-passed-tests">—</div>
-            <div class="stat-label">Tests Passed</div>
+
+        <div class="stat-card bg-[#161b22] border border-gray-800 p-5 rounded-xl flex items-center gap-4">
+          <div class="text-3xl p-3 bg-amber-500/10 rounded-lg text-amber-400">🔍</div>
+          <div>
+            <div class="text-2xl font-bold text-amber-400 font-mono" id="stat-total-logic">—</div>
+            <div class="text-xs text-gray-400 uppercase tracking-wider font-medium">Lỗi Logic Phát Hiện</div>
           </div>
         </div>
-        <div class="stat-card card-purple">
-          <div class="stat-icon">📈</div>
-          <div class="stat-info">
-            <div class="stat-value" id="stat-avg-score">—</div>
-            <div class="stat-label">Avg Score</div>
+
+        <div class="stat-card bg-[#161b22] border border-gray-800 p-5 rounded-xl flex items-center gap-4">
+          <div class="text-3xl p-3 bg-red-500/10 rounded-lg text-red-400">🛡️</div>
+          <div>
+            <div class="text-2xl font-bold text-red-400 font-mono" id="stat-total-security">—</div>
+            <div class="text-xs text-gray-400 uppercase tracking-wider font-medium">Lỗ Hổng Bảo Mật Đã Chặn</div>
+          </div>
+        </div>
+
+        <div class="stat-card bg-[#161b22] border border-gray-800 p-5 rounded-xl flex items-center gap-4">
+          <div class="text-3xl p-3 bg-emerald-500/10 rounded-lg text-emerald-400">🧪</div>
+          <div>
+            <div class="text-2xl font-bold text-emerald-400 font-mono" id="stat-pass-rate">—</div>
+            <div class="text-xs text-gray-400 uppercase tracking-wider font-medium">Tỷ Lệ Unit Test Pass</div>
           </div>
         </div>
       </div>
 
-      <!-- Recent Sessions Table -->
-      <div class="card">
-        <div class="card-header">
-          <h2 class="card-title">📋 Review Sessions Gần Đây</h2>
-          <button class="btn-text" onclick="navigate('sessions', document.querySelector('[data-page=sessions]'))">Xem tất cả →</button>
+      <!-- Biểu đồ trực quan (Logic vs Bảo mật & Kết quả Unit Test) -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <!-- Biểu đồ 1: Tỷ lệ lỗi Logic vs Bảo mật -->
+        <div class="bg-[#161b22] border border-gray-800 rounded-xl p-5 shadow-lg">
+          <div class="flex items-center justify-between mb-4">
+            <h3 class="text-sm font-bold text-white flex items-center gap-2">
+              <span>📊</span> Tỷ Lệ Lỗi Logic vs Lỗ Hổng Bảo Mật
+            </h3>
+            <span class="text-[11px] px-2 py-0.5 rounded bg-blue-500/20 text-blue-400 border border-blue-500/30">AI Classification</span>
+          </div>
+          <div class="h-64 flex items-center justify-center">
+            <canvas id="chart-issue-ratio"></canvas>
+          </div>
         </div>
-        <div class="table-wrapper">
-          <table class="data-table" id="recent-sessions-table">
-            <thead>
+
+        <!-- Biểu đồ 2: Kết quả Pass / Fail Unit Test của QA Agent -->
+        <div class="bg-[#161b22] border border-gray-800 rounded-xl p-5 shadow-lg">
+          <div class="flex items-center justify-between mb-4">
+            <h3 class="text-sm font-bold text-white flex items-center gap-2">
+              <span>🧪</span> Kết Quả Kiểm Thử Sandbox (Pass / Fail)
+            </h3>
+            <span class="text-[11px] px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">QA Agent Execution</span>
+          </div>
+          <div class="h-64 flex items-center justify-center">
+            <canvas id="chart-test-results"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bảng thống kê FAQ & Gợi ý khắc phục nhanh (Bắt buộc đề cương) -->
+      <div class="bg-[#161b22] border border-gray-800 rounded-xl p-5 shadow-lg">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 pb-3 border-b border-gray-800">
+          <div>
+            <h3 class="text-base font-bold text-white flex items-center gap-2">
+              <span>💡</span> Bảng Thống Kê FAQ & Top Lỗi Lặp Lại Nhiều Nhất
+            </h3>
+            <p class="text-xs text-gray-400 mt-1">Được thuật toán tự động khai phá từ lịch sử phân tích của các Agent kèm đối chiếu Code Sai vs Code Chuẩn</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <input 
+              type="text" 
+              placeholder="🔍 Tìm lỗi, CWE, từ khóa..." 
+              class="bg-gray-900 border border-gray-700 text-xs rounded-lg px-3 py-1.5 text-white focus:outline-none focus:border-cyan-400 w-56"
+              oninput="filterFaqTable(this.value)"
+            />
+          </div>
+        </div>
+
+        <!-- Bảng FAQ với tính năng xem code mẫu -->
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="bg-gray-900/60 text-gray-400 uppercase font-mono border-b border-gray-800">
               <tr>
-                <th>PR</th>
-                <th>Tiêu đề</th>
-                <th>Tác giả</th>
-                <th>Score</th>
-                <th>Trạng thái</th>
-                <th>Thời gian</th>
-                <th>Chi tiết</th>
+                <th class="py-3 px-4">Lỗi / Lỗ Hổng Thường Gặp</th>
+                <th class="py-3 px-4">Phân Loại</th>
+                <th class="py-3 px-4">CWE / Mã Chuẩn</th>
+                <th class="py-3 px-4 text-center">Tần Suất</th>
+                <th class="py-3 px-4 text-right">Chi Tiết & Sửa Nhanh</th>
               </tr>
             </thead>
-            <tbody id="recent-sessions-body">
-              <tr><td colspan="7" class="empty-row"><div class="spinner"></div> Đang tải...</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <!-- Agent Explanation Cards -->
-      <div class="agents-grid">
-        <div class="agent-card agent-reviewer">
-          <div class="agent-icon">🔍</div>
-          <h3>Agent 1 — Code Reviewer</h3>
-          <p>Phân tích lỗi logic, code smell, vi phạm best practice trong Pull Request. Đánh giá chất lượng code tổng thể.</p>
-          <div class="agent-tags">
-            <span class="tag">Logic Errors</span>
-            <span class="tag">Code Smell</span>
-            <span class="tag">Best Practice</span>
-          </div>
-        </div>
-        <div class="agent-card agent-security">
-          <div class="agent-icon">🛡️</div>
-          <h3>Agent 2 — Security Specialist</h3>
-          <p>Quét lỗ hổng bảo mật theo OWASP Top 10. Phát hiện SQL Injection, XSS, CSRF và các rủi ro bảo mật nghiêm trọng.</p>
-          <div class="agent-tags">
-            <span class="tag">OWASP Top 10</span>
-            <span class="tag">CWE</span>
-            <span class="tag">CVE</span>
-          </div>
-        </div>
-        <div class="agent-card agent-qa">
-          <div class="agent-icon">🧪</div>
-          <h3>Agent 3 — QA Engineer</h3>
-          <p>Tự động sinh Unit Test bằng Python (pytest) và chạy trong sandbox an toàn. Ước tính test coverage.</p>
-          <div class="agent-tags">
-            <span class="tag">pytest</span>
-            <span class="tag">Unit Test</span>
-            <span class="tag">Coverage</span>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- ===== PAGE: SESSIONS ===== -->
-    <div id="page-sessions" class="page">
-      <div class="card">
-        <div class="card-header">
-          <h2 class="card-title">🔍 Tất cả Review Sessions</h2>
-          <div class="search-box">
-            <input type="text" id="search-sessions" placeholder="Tìm kiếm PR..." oninput="filterSessions(this.value)" />
-          </div>
-        </div>
-        <div class="table-wrapper">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>PR#</th>
-                <th>Tiêu đề PR</th>
-                <th>Repo</th>
-                <th>Tác giả</th>
-                <th>Score</th>
-                <th>Trạng thái</th>
-                <th>Thời gian</th>
-                <th>Hành động</th>
-              </tr>
-            </thead>
-            <tbody id="all-sessions-body">
-              <tr><td colspan="8" class="empty-row"><div class="spinner"></div> Đang tải...</td></tr>
+            <tbody id="dashboard-faq-tbody" class="divide-y divide-gray-800/60 text-gray-200">
+              <tr><td colspan="5" class="py-8 text-center text-gray-500">Đang tải bảng FAQ...</td></tr>
             </tbody>
           </table>
         </div>
       </div>
     </div>
 
-    <!-- ===== PAGE: SECURITY ===== -->
-    <div id="page-security" class="page">
-      <div class="card">
-        <div class="card-header">
-          <h2 class="card-title">🛡️ Security Vulnerabilities</h2>
-          <div class="filter-group">
-            <button class="filter-btn active" onclick="filterSeverity('all', this)" id="filter-all">Tất cả</button>
-            <button class="filter-btn critical" onclick="filterSeverity('critical', this)">Critical</button>
-            <button class="filter-btn high" onclick="filterSeverity('high', this)">High</button>
-            <button class="filter-btn medium" onclick="filterSeverity('medium', this)">Medium</button>
-            <button class="filter-btn low" onclick="filterSeverity('low', this)">Low</button>
+    <!-- ══════════════════════════════════════════════════════ -->
+    <!-- MÀN HÌNH 2: DANH SÁCH & CHI TIẾT PULL REQUEST (TRỌNG TÂM DEMO) -->
+    <!-- ══════════════════════════════════════════════════════ -->
+    <div id="page-prs" class="page p-6 space-y-6">
+      <!-- Bảng danh sách PRs -->
+      <div class="bg-[#161b22] border border-gray-800 rounded-xl p-5 shadow-lg">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+          <div>
+            <h2 class="text-base font-bold text-white flex items-center gap-2">
+              <span>📑</span> Danh Sách Pull Requests Đang Theo Dõi
+            </h2>
+            <p class="text-xs text-gray-400 mt-1">Chọn một PR bất kỳ bên dưới để mở màn hình chi tiết 2 cột (Đối thoại 3 Agent & Final Report)</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button class="btn-primary text-xs flex items-center gap-1.5" onclick="runMockReview()">
+              <span>+</span> Tạo PR Quét Mới (Mock)
+            </button>
           </div>
         </div>
-        <div id="security-issues-list" class="issues-list">
-          <div class="empty-state">Chọn một session để xem security issues</div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="bg-gray-900/60 text-gray-400 uppercase font-mono border-b border-gray-800">
+              <tr>
+                <th class="py-3 px-4">PR #</th>
+                <th class="py-3 px-4">Tiêu Đề Pull Request</th>
+                <th class="py-3 px-4">Repository</th>
+                <th class="py-3 px-4">Nhánh (Branch)</th>
+                <th class="py-3 px-4">Tác Giả</th>
+                <th class="py-3 px-4 text-center">Điểm Chất Lượng</th>
+                <th class="py-3 px-4 text-center">Trạng Thái</th>
+                <th class="py-3 px-4 text-right">Thao Tác</th>
+              </tr>
+            </thead>
+            <tbody id="pr-table-body" class="divide-y divide-gray-800/60 text-gray-200">
+              <tr><td colspan="8" class="py-8 text-center text-gray-500">Đang tải danh sách PRs...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- KHUNG CHI TIẾT 1 PR: CHIA 2 CỘT RÕ RÀNG (YÊU CẦU TRỌNG TÂM) -->
+      <div class="bg-[#161b22] border border-gray-800 rounded-xl p-5 shadow-lg" id="pr-detail-section">
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-gray-800 mb-6">
+          <div class="flex items-center gap-3">
+            <span class="text-2xl p-2.5 bg-cyan-500/10 text-cyan-400 rounded-lg">🔍</span>
+            <div>
+              <div class="flex items-center gap-2">
+                <h3 class="text-base font-bold text-white" id="selected-pr-title">Chọn một PR từ danh sách trên để xem</h3>
+                <span class="badge badge-low text-xs" id="selected-pr-status">Sẵn sàng</span>
+              </div>
+              <p class="text-xs text-gray-400 font-mono mt-0.5" id="selected-pr-meta">Repository: -- | Author: -- | Thời gian: --</p>
+            </div>
+          </div>
+          <div class="flex items-center gap-2">
+            <button class="btn-secondary text-xs flex items-center gap-1.5" onclick="copyFinalReportMarkdown()">
+              📋 Sao chép Final Report
+            </button>
+            <button class="btn-secondary text-xs flex items-center gap-1.5 text-cyan-400 hover:text-cyan-300" onclick="simulateGitComment()">
+              💬 Đẩy Comment lên GitHub
+            </button>
+          </div>
+        </div>
+
+        <!-- 2 CỘT CHÍNH -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+          
+          <!-- CỘT TRÁI: LUỒNG THẢO LUẬN & TRANH BIỆN 3 AGENT -->
+          <div class="border border-gray-800 rounded-xl bg-gray-950/60 p-4 flex flex-col h-[700px]">
+            <div class="flex items-center justify-between pb-3 border-b border-gray-800 mb-3">
+              <h4 class="text-xs font-bold text-gray-200 uppercase tracking-wider flex items-center gap-2">
+                <span>💬</span> Cột Trái: Luồng Thảo Luận 3 Agent (Timeline)
+              </h4>
+              <span class="text-[10px] text-cyan-400 font-mono">5 Vòng Đồng Thuận (Consensus)</span>
+            </div>
+
+            <!-- Agent Legend -->
+            <div class="flex items-center gap-3 py-1.5 px-3 bg-gray-900 rounded-lg text-[10px] text-gray-400 mb-3 flex-wrap">
+              <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-sky-400"></span> Reviewer (Logic)</span>
+              <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-red-400"></span> Security (OWASP)</span>
+              <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-emerald-400"></span> QA (Sandbox Tests)</span>
+            </div>
+
+            <!-- Chat Stream Scroll Area -->
+            <div id="pr-detail-discussion-stream" class="flex-1 overflow-y-auto space-y-3 pr-2">
+              <div class="text-center py-16 text-gray-500 text-xs">Vui lòng chọn một PR để hiển thị luồng tranh biện của 3 Agent.</div>
+            </div>
+          </div>
+
+          <!-- CỘT PHẢI: FINAL REPORT MARKDOWN (BOT COMMENT LÊN GITHUB) -->
+          <div class="border border-gray-800 rounded-xl bg-[#0d1117] p-4 flex flex-col h-[700px]">
+            <div class="flex items-center justify-between pb-3 border-b border-gray-800 mb-3">
+              <h4 class="text-xs font-bold text-gray-200 uppercase tracking-wider flex items-center gap-2">
+                <span>🤖</span> Cột Phải: Final Report (GitHub Bot Comment)
+              </h4>
+              <div class="flex items-center gap-2">
+                <span class="text-[10px] px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 font-mono">Markdown GitHub Flavour</span>
+              </div>
+            </div>
+
+            <!-- Markdown Rendered Container -->
+            <div id="pr-detail-final-report" class="flex-1 overflow-y-auto p-4 bg-gray-900/40 rounded-lg border border-gray-800/80 prose prose-invert max-w-none text-xs leading-relaxed text-gray-300">
+              <div class="text-center py-16 text-gray-500 text-xs">Bản báo cáo tổng hợp (Final Report) sẽ xuất hiện tại đây khi chọn PR.</div>
+            </div>
+          </div>
+
         </div>
       </div>
     </div>
 
-    <!-- ===== PAGE: TESTS ===== -->
-    <div id="page-tests" class="page">
-      <div class="card">
-        <div class="card-header">
-          <h2 class="card-title">🧪 Test Results</h2>
-        </div>
-        <div id="test-results-list" class="issues-list">
-          <div class="empty-state">Chọn một session để xem test results</div>
-        </div>
-      </div>
-    </div>
-
-    <!-- ===== PAGE: FAQ ===== -->
-    <div id="page-faq" class="page">
-      <div class="card">
-        <div class="card-header">
-          <h2 class="card-title">💡 FAQ & Knowledge Base</h2>
-          <div class="filter-group">
-            <button class="filter-btn active" onclick="filterFaq('all', this)">Tất cả</button>
-            <button class="filter-btn" onclick="filterFaq('security', this)">Security</button>
-            <button class="filter-btn" onclick="filterFaq('logic', this)">Logic</button>
-            <button class="filter-btn" onclick="filterFaq('testing', this)">Testing</button>
+    <!-- ══════════════════════════════════════════════════════ -->
+    <!-- MÀN HÌNH 3: LỊCH SỬ HỘI THOẠI & CHAT TRỰC TIẾP VỚI AI -->
+    <!-- ══════════════════════════════════════════════════════ -->
+    <div id="page-history-chat" class="page p-6 space-y-6">
+      
+      <!-- PHẦN 1: BỘ LỌC VÀ LỊCH SỬ TƯƠNG TÁC -->
+      <div class="bg-[#161b22] border border-gray-800 rounded-xl p-5 shadow-lg">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+          <div>
+            <h2 class="text-base font-bold text-white flex items-center gap-2">
+              <span>📋</span> Lịch Sử Tương Tác & Ghi Nhận Lỗi
+            </h2>
+            <p class="text-xs text-gray-400 mt-1">Tìm kiếm và lọc theo Repository và Mức độ nghiêm trọng (Severity)</p>
+          </div>
+          <!-- Filters -->
+          <div class="flex items-center gap-2 flex-wrap">
+            <select id="filter-history-repo" class="bg-gray-900 border border-gray-700 text-xs rounded-lg px-3 py-1.5 text-white" onchange="filterHistory()">
+              <option value="all">Tất cả Repository</option>
+              <option value="techcorp/web-portal">techcorp/web-portal</option>
+              <option value="devsecops/demo-project">devsecops/demo-project</option>
+              <option value="fintech/core-payment-service">fintech/core-payment-service</option>
+            </select>
+            <select id="filter-history-severity" class="bg-gray-900 border border-gray-700 text-xs rounded-lg px-3 py-1.5 text-white" onchange="filterHistory()">
+              <option value="all">Tất cả Severity</option>
+              <option value="CRITICAL">🔴 Critical</option>
+              <option value="HIGH">🟠 High</option>
+              <option value="MEDIUM">🟡 Medium</option>
+              <option value="LOW">🔵 Low</option>
+            </select>
           </div>
         </div>
-        <div id="faq-list" class="faq-list">
-          <div class="spinner"></div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="bg-gray-900/60 text-gray-400 uppercase font-mono border-b border-gray-800">
+              <tr>
+                <th class="py-3 px-4">Thời Gian</th>
+                <th class="py-3 px-4">Repository</th>
+                <th class="py-3 px-4">Vấn Đề / Lỗ Hổng</th>
+                <th class="py-3 px-4">Mức Độ</th>
+                <th class="py-3 px-4">Agent Phát Hiện</th>
+                <th class="py-3 px-4 text-right">Trạng Thái Sửa</th>
+              </tr>
+            </thead>
+            <tbody id="history-table-body" class="divide-y divide-gray-800/60 text-gray-200">
+              <tr><td colspan="6" class="py-6 text-center text-gray-500">Đang tải lịch sử...</td></tr>
+            </tbody>
+          </table>
         </div>
       </div>
+
+      <!-- PHẦN 2: KHUNG CHAT TRỰC TIẾP VỚI AI (LIVE INTERACTIVE ADVISOR) -->
+      <div class="bg-[#161b22] border border-gray-800 rounded-xl p-5 shadow-lg">
+        <div class="flex items-center justify-between pb-3 border-b border-gray-800 mb-4">
+          <div class="flex items-center gap-3">
+            <span class="text-2xl p-2 bg-gradient-to-br from-cyan-500/20 to-blue-500/20 text-cyan-400 rounded-lg">🤖</span>
+            <div>
+              <h3 class="text-base font-bold text-white flex items-center gap-2">
+                DevSecOps AI Advisor (Trợ Lý Hỏi Đáp Trực Tiếp)
+                <span class="text-[10px] px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 font-mono">Gemini 3.5 Flash Lite</span>
+              </h3>
+              <p class="text-xs text-gray-400">Lập trình viên có thể dán đoạn code lỗi hoặc hỏi cách sửa các lỗ hổng SQLi, XSS, Zero Division...</p>
+            </div>
+          </div>
+          <button class="text-xs text-gray-400 hover:text-white" onclick="clearLiveChat()">Xóa hội thoại</button>
+        </div>
+
+        <!-- Chat History Box -->
+        <div id="live-chat-messages" class="h-80 overflow-y-auto space-y-3 p-4 bg-gray-950/70 rounded-xl border border-gray-800 mb-4">
+          <div class="flex items-start gap-3">
+            <div class="w-7 h-7 rounded-full bg-cyan-600 flex items-center justify-center text-xs font-bold text-white">AI</div>
+            <div class="bg-gray-900 border border-gray-800 rounded-xl p-3 text-xs text-gray-200 max-w-2xl">
+              Xin chào <b><span id="chat-greeting-user">Lập trình viên</span></b>! Tôi là trợ lý DevSecOps AI. Bạn có thể hỏi tôi về bất kỳ cảnh báo bảo mật nào, cách viết Unit Test pytest, hoặc yêu cầu code mẫu sửa lỗi chuẩn.
+            </div>
+          </div>
+        </div>
+
+        <!-- Suggestion Pills -->
+        <div class="flex items-center gap-2 flex-wrap mb-3 text-xs">
+          <span class="text-gray-500 text-[11px]">Gợi ý hỏi nhanh:</span>
+          <button class="px-2.5 py-1 bg-gray-900 hover:bg-gray-800 border border-gray-700 rounded-full text-gray-300 text-xs" onclick="setQuickChatPrompt('Làm sao để sửa lỗ hổng SQL Injection khi dùng SQLite và Python?')">
+            🛡️ Cách sửa SQL Injection trong Python?
+          </button>
+          <button class="px-2.5 py-1 bg-gray-900 hover:bg-gray-800 border border-gray-700 rounded-full text-gray-300 text-xs" onclick="setQuickChatPrompt('Giải thích tại sao hàm chia cho 0 lại gây lỗi nghiêm trọng và viết code xử lý an toàn?')">
+            🔍 Xử lý Zero Division an toàn
+          </button>
+          <button class="px-2.5 py-1 bg-gray-900 hover:bg-gray-800 border border-gray-700 rounded-full text-gray-300 text-xs" onclick="setQuickChatPrompt('Viết giúp tôi một đoạn Unit Test pytest kiểm tra trường hợp username chứa mã độc XSS?')">
+            🧪 Viết Unit Test XSS
+          </button>
+        </div>
+
+        <!-- Input Box -->
+        <div class="flex items-center gap-2">
+          <textarea 
+            id="live-chat-input" 
+            rows="2" 
+            placeholder="Nhập câu hỏi hoặc dán đoạn code cần tư vấn sửa lỗi..." 
+            class="flex-1 bg-gray-900 border border-gray-700 rounded-xl p-3 text-xs text-white focus:outline-none focus:border-cyan-400 resize-none font-mono"
+            onkeydown="if(event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); sendLiveChatMessage(); }"
+          ></textarea>
+          <button class="btn-primary h-full px-5 py-3 text-xs flex items-center justify-center gap-1.5" id="btn-send-chat" onclick="sendLiveChatMessage()">
+            <span>Gửi</span> ➔
+          </button>
+        </div>
+      </div>
+
     </div>
+
+    <!-- ══════════════════════════════════════════════════════ -->
+    <!-- MÀN HÌNH 4: CẤU HÌNH KẾT NỐI (SETTINGS & REPOSITORIES) -->
+    <!-- ══════════════════════════════════════════════════════ -->
+    <div id="page-settings" class="page p-6 space-y-6">
+      
+      <!-- PHẦN 1: BẬT/TẮT TỰ ĐỘNG QUÉT CHO TỪNG REPOSITORY -->
+      <div class="bg-[#161b22] border border-gray-800 rounded-xl p-5 shadow-lg">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 pb-3 border-b border-gray-800">
+          <div>
+            <h2 class="text-base font-bold text-white flex items-center gap-2">
+              <span>📁</span> Quản Lý Repositories & Webhook Tự Động
+            </h2>
+            <p class="text-xs text-gray-400 mt-1">Bật hoặc tắt tính năng tự động kích hoạt Multi-Agent quét Code khi có Pull Request mới từ GitHub / GitLab</p>
+          </div>
+          <button class="btn-secondary text-xs" onclick="addNewRepoModal()">
+            + Thêm Repository Theo Dõi
+          </button>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="bg-gray-900/60 text-gray-400 uppercase font-mono border-b border-gray-800">
+              <tr>
+                <th class="py-3 px-4">Repository</th>
+                <th class="py-3 px-4">Nhánh Mặc Định</th>
+                <th class="py-3 px-4">Chủ Sở Hữu</th>
+                <th class="py-3 px-4">Lần Quét Cuối</th>
+                <th class="py-3 px-4 text-center">Trạng Thái Sức Khỏe</th>
+                <th class="py-3 px-4 text-right">Tự Động Quét (Auto-Scan)</th>
+              </tr>
+            </thead>
+            <tbody id="settings-repos-tbody" class="divide-y divide-gray-800/60 text-gray-200">
+              <tr><td colspan="6" class="py-6 text-center text-gray-500">Đang tải danh sách Repositories...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- PHẦN 2: CẤU HÌNH WEBHOOK & TOKEN & AI MODEL -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        
+        <!-- Cột trái: Git & Webhook Settings -->
+        <div class="bg-[#161b22] border border-gray-800 rounded-xl p-5 shadow-lg space-y-4">
+          <h3 class="text-sm font-bold text-white flex items-center gap-2 pb-2 border-b border-gray-800">
+            <span>🔑</span> Kết Nối GitHub / GitLab PAT
+          </h3>
+
+          <div>
+            <label class="block text-xs font-medium text-gray-300 mb-1">Personal Access Token (PAT):</label>
+            <input 
+              type="password" 
+              id="cfg-pat" 
+              value="" placeholder="ghp_..." 
+              class="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-cyan-400"
+            />
+            <p class="text-[11px] text-gray-500 mt-1">Cần quyền <code class="text-cyan-400">repo:status</code> và <code class="text-cyan-400">pull_requests:write</code> để bot tự động bình luận.</p>
+          </div>
+
+          <div>
+            <label class="block text-xs font-medium text-gray-300 mb-1">Webhook Secret Token:</label>
+            <input 
+              type="text" 
+              id="cfg-webhook-secret" 
+              value="my-secret-token" 
+              class="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-cyan-400"
+            />
+          </div>
+
+          <div>
+            <label class="block text-xs font-medium text-gray-300 mb-1">Webhook Payload URL:</label>
+            <input 
+              type="text" 
+              id="cfg-webhook-url" 
+              value="http://localhost:8000/webhook/github" 
+              readonly 
+              class="w-full bg-gray-900/50 border border-gray-800 rounded-lg px-3 py-2 text-xs text-gray-400 font-mono"
+            />
+          </div>
+
+          <div class="pt-2 flex items-center justify-between">
+            <span class="text-xs text-gray-300">Tự động bình luận lên GitHub sau khi đồng thuận:</span>
+            <input type="checkbox" id="cfg-auto-comment" checked class="w-4 h-4 accent-cyan-500 rounded" />
+          </div>
+        </div>
+
+        <!-- Cột phải: AI Provider & Sandbox Environment -->
+        <div class="bg-[#161b22] border border-gray-800 rounded-xl p-5 shadow-lg space-y-4">
+          <h3 class="text-sm font-bold text-white flex items-center gap-2 pb-2 border-b border-gray-800">
+            <span>⚙️</span> Cấu Hình AI Model & Runtime Sandbox
+          </h3>
+
+          <div>
+            <label class="block text-xs font-medium text-gray-300 mb-1">Nhà Cung Cấp AI (AI Provider):</label>
+            <select id="cfg-ai-provider" class="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-400">
+              <option value="gemini" selected>Google Gemini (Đang sử dụng: gemini-3.5-flash-lite)</option>
+              <option value="openai">OpenAI (GPT-4o / GPT-4o-mini)</option>
+            </select>
+          </div>
+
+          <div>
+            <label class="block text-xs font-medium text-gray-300 mb-1">Google Gemini API Key:</label>
+            <input 
+              type="password" 
+              id="cfg-api-key" 
+              value="AIzaSy...configured" 
+              placeholder="Nhập Gemini API Key mới nếu muốn thay đổi..." 
+              class="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-cyan-400"
+            />
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-medium text-gray-300 mb-1">Ngôn ngữ Unit Test:</label>
+              <select id="cfg-sandbox-lang" class="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-400">
+                <option value="python" selected>Python (pytest)</option>
+                <option value="nodejs">Node.js (Jest / Mocha)</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-gray-300 mb-1">Sandbox Timeout (giây):</label>
+              <input 
+                type="number" 
+                id="cfg-sandbox-timeout" 
+                value="30" 
+                min="5" 
+                max="120" 
+                class="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-400"
+              />
+            </div>
+          </div>
+
+          <div class="pt-4 flex justify-end">
+            <button class="btn-primary text-xs px-6 py-2.5" onclick="saveSystemSettings()">
+              💾 Lưu Cấu Hình Hệ Thống
+            </button>
+          </div>
+        </div>
+
+      </div>
+
+    </div>
+
   </main>
 
-  <!-- ===== SESSION DETAIL MODAL ===== -->
-  <div class="modal-overlay" id="modal-overlay" onclick="closeModal()">
-    <div class="modal" id="session-modal" onclick="event.stopPropagation()">
-      <div class="modal-header">
-        <h2 id="modal-title">Chi tiết Review Session</h2>
-        <button class="modal-close" onclick="closeModal()">✕</button>
+  <!-- Modal xem nhanh Code Sai vs Code Chuẩn trong FAQ -->
+  <div id="faq-code-modal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-[#161b22] border border-gray-700 rounded-xl max-w-2xl w-full p-6 space-y-4 shadow-2xl">
+      <div class="flex items-center justify-between pb-3 border-b border-gray-800">
+        <h3 class="text-sm font-bold text-white flex items-center gap-2" id="faq-modal-title">
+          <span>🔍</span> Chi Tiết Khắc Phục Lỗi
+        </h3>
+        <button class="text-gray-400 hover:text-white" onclick="closeFaqModal()">✕</button>
       </div>
-      <div class="modal-body" id="modal-body">
-        <div class="spinner"></div>
+      <div class="space-y-3 text-xs" id="faq-modal-content">
+        <!-- Dynamic Code Blocks -->
+      </div>
+      <div class="pt-2 flex justify-end">
+        <button class="btn-secondary text-xs px-4 py-2" onclick="closeFaqModal()">Đóng</button>
       </div>
     </div>
   </div>
 
-  <!-- ===== TOAST NOTIFICATION ===== -->
-  <div class="toast" id="toast"></div>
+  <!-- Modal Đăng Nhập / Đăng Ký / GitHub Auth -->
+  <div id="auth-modal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-[#161b22] border border-gray-700 rounded-xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+      <div class="flex items-center justify-between pb-3 border-b border-gray-800">
+        <h3 class="text-sm font-bold text-white flex items-center gap-2">
+          <span>🔐</span> Tài Khoản Hệ Thống DevSecOps
+        </h3>
+        <button class="text-gray-400 hover:text-white" onclick="closeAuthModal()">✕</button>
+      </div>
 
-  <script src="/static/js/dashboard.js"></script>
+      <!-- Tabs -->
+      <div class="grid grid-cols-3 gap-1 bg-gray-900 p-1 rounded-lg text-xs">
+        <button id="auth-tab-login" class="py-1.5 rounded font-medium bg-cyan-600 text-white" onclick="switchAuthTab('login')">Đăng nhập</button>
+        <button id="auth-tab-register" class="py-1.5 rounded font-medium text-gray-400 hover:text-white" onclick="switchAuthTab('register')">Đăng ký</button>
+        <button id="auth-tab-github" class="py-1.5 rounded font-medium text-gray-400 hover:text-white" onclick="switchAuthTab('github')">GitHub</button>
+      </div>
+
+      <!-- Panel: Login -->
+      <form id="auth-panel-login" class="space-y-3 text-xs" onsubmit="submitLogin(event)">
+        <div>
+          <label class="block text-gray-400 mb-1">Tên đăng nhập hoặc Email</label>
+          <input type="text" id="login-username" required placeholder="vd: sec_lead hoặc email@..." class="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-white focus:border-cyan-500 outline-none" />
+        </div>
+        <div>
+          <label class="block text-gray-400 mb-1">Mật khẩu</label>
+          <input type="password" id="login-password" required placeholder="••••••" class="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-white focus:border-cyan-500 outline-none" />
+        </div>
+        <button type="submit" class="btn-primary w-full py-2.5 text-xs font-semibold">Đăng nhập</button>
+      </form>
+
+      <!-- Panel: Register -->
+      <form id="auth-panel-register" class="space-y-3 text-xs hidden" onsubmit="submitRegister(event)">
+        <div>
+          <label class="block text-gray-400 mb-1">Họ và tên</label>
+          <input type="text" id="reg-fullname" required placeholder="vd: Trần Thành Đạt" class="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-white focus:border-cyan-500 outline-none" />
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="block text-gray-400 mb-1">Username</label>
+            <input type="text" id="reg-username" required minlength="3" placeholder="dat_tran" class="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-white focus:border-cyan-500 outline-none" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-gray-400 mb-1">Email</label>
+          <input type="email" id="reg-email" placeholder="dat@lhu.edu.vn" class="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-white focus:border-cyan-500 outline-none" />
+        </div>
+        <div>
+          <label class="block text-gray-400 mb-1">Mật khẩu (tối thiểu 6 ký tự)</label>
+          <input type="password" id="reg-password" required minlength="6" placeholder="••••••" class="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-white focus:border-cyan-500 outline-none" />
+        </div>
+        <button type="submit" class="btn-primary w-full py-2.5 text-xs font-semibold">Tạo tài khoản & Đăng nhập</button>
+      </form>
+
+      <!-- Panel: Real GitHub Auth -->
+      <div id="auth-panel-github" class="space-y-3 text-xs hidden">
+        <button type="button" onclick="startGitHubOAuth()" class="w-full py-2.5 px-4 rounded-lg bg-[#24292f] hover:bg-[#32383f] border border-gray-600 text-white font-semibold flex items-center justify-center gap-2 transition">
+          <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
+          <span>Đăng nhập qua GitHub OAuth2 (Web Flow)</span>
+        </button>
+        <div class="flex items-center gap-2 text-gray-500 text-[11px]">
+          <div class="h-px bg-gray-800 flex-1"></div>
+          <span>HOẶC DÙNG GITHUB TOKEN THẬT</span>
+          <div class="h-px bg-gray-800 flex-1"></div>
+        </div>
+        <form class="space-y-2.5" onsubmit="submitGitHubPAT(event)">
+          <div>
+            <label class="block text-gray-400 mb-1">GitHub Personal Access Token (PAT)</label>
+            <input type="password" id="gh-pat-input" required placeholder="ghp_... hoặc github_pat_..." class="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-white font-mono focus:border-cyan-500 outline-none" />
+          </div>
+          <button type="submit" class="btn-primary w-full py-2.5 text-xs font-semibold">Xác thực GitHub & Đồng bộ Repo</button>
+          <p class="text-[11px] text-gray-500">Hệ thống gọi trực tiếp <code class="text-cyan-400">api.github.com/user</code> để xác minh danh tính, lấy Avatar thật và đồng bộ danh sách Repository của bạn.</p>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification Popup -->
+  <div class="toast fixed bottom-5 right-5 z-50 transition-all duration-300 transform translate-y-10 opacity-0 pointer-events-none" id="toast"></div>
+
+  <!-- Dashboard Controller Script -->
+  <script src="/static/js/dashboard.js?v=20261212"></script>
 </body>
 </html>

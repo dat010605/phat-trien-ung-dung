@@ -1,50 +1,79 @@
-"""CRUD Operations - Các thao tác với Database"""
+"""
+CRUD Operations — Tuần 9 Extended
+════════════════════════════════════════════════════════════════════════════
+Thêm đầy đủ CRUD cho:
+  - PullRequest (upsert, filter by repo/status)
+  - GitComment  (save history of all PR comments)
+  - SystemLog   (audit trail toàn bộ hệ thống)
+  - DiscussionRound (lưu 5 vòng thảo luận)
+  - History APIs: lọc theo repo, PR, trạng thái
+
+Giữ nguyên các operations cũ từ Tuần 5.
+"""
+import json
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, update, func, desc
+from sqlalchemy import select, update, func, desc, and_, or_, text
 from datetime import datetime
 from typing import List, Optional
-from .models import (
+import sys
+import os
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from database.models import (
     ReviewSession, Issue, TestResult,
-    AgentConversation, Report, FAQEntry
+    AgentConversation, Report, FAQEntry,
+    PullRequest, GitComment, SystemLog, DiscussionRound
 )
+from core.week9_logger import w9logger
 
 
-# ========== ReviewSession ==========
+# ══════════════════════════════════════════════════════════════
+#  [GIỮ NGUYÊN] ReviewSession
+# ══════════════════════════════════════════════════════════════
 
 async def create_session(db: AsyncSession, pr_number: int, pr_title: str,
                           pr_url: str = "", repo_name: str = "", author: str = "") -> ReviewSession:
-    """Tạo phiên review mới"""
+    """Tạo phiên review mới."""
     session = ReviewSession(
-        pr_number=pr_number,
-        pr_title=pr_title,
-        pr_url=pr_url,
-        repo_name=repo_name,
-        author=author,
-        status="running"
+        pr_number=pr_number, pr_title=pr_title,
+        pr_url=pr_url, repo_name=repo_name,
+        author=author, status="running"
     )
     db.add(session)
     await db.commit()
     await db.refresh(session)
+    w9logger.db_write("review_sessions", "INSERT", session.id,
+                      f"PR #{pr_number} [{repo_name}]")
     return session
 
 
 async def get_session(db: AsyncSession, session_id: int) -> Optional[ReviewSession]:
-    """Lấy thông tin session theo ID"""
     result = await db.execute(select(ReviewSession).where(ReviewSession.id == session_id))
-    return result.scalar_one_or_none()
+    s = result.scalar_one_or_none()
+    w9logger.db_read("review_sessions", f"WHERE id={session_id}", 1 if s else 0)
+    return s
 
 
-async def get_all_sessions(db: AsyncSession, limit: int = 50) -> List[ReviewSession]:
-    """Lấy danh sách tất cả sessions (mới nhất trước)"""
-    result = await db.execute(
-        select(ReviewSession).order_by(desc(ReviewSession.created_at)).limit(limit)
-    )
-    return result.scalars().all()
+async def get_all_sessions(db: AsyncSession, limit: int = 50,
+                            repo_name: str = None,
+                            status: str = None) -> List[ReviewSession]:
+    """Lấy sessions với filter tùy chọn."""
+    q = select(ReviewSession).order_by(desc(ReviewSession.created_at))
+    if repo_name:
+        q = q.where(ReviewSession.repo_name == repo_name)
+    if status:
+        q = q.where(ReviewSession.status == status)
+    q = q.limit(limit)
+    result = await db.execute(q)
+    rows = result.scalars().all()
+    filter_str = f"repo={repo_name or '*'} status={status or '*'}"
+    w9logger.db_read("review_sessions", filter_str, len(rows))
+    return rows
 
 
 async def update_session_status(db: AsyncSession, session_id: int,
                                  status: str, score: float = None):
-    """Cập nhật trạng thái session"""
     values = {"status": status}
     if status == "completed":
         values["completed_at"] = datetime.utcnow()
@@ -52,12 +81,14 @@ async def update_session_status(db: AsyncSession, session_id: int,
         values["overall_score"] = score
     await db.execute(update(ReviewSession).where(ReviewSession.id == session_id).values(**values))
     await db.commit()
+    w9logger.db_write("review_sessions", "UPDATE", session_id, f"status={status} score={score}")
 
 
-# ========== Issues ==========
+# ══════════════════════════════════════════════════════════════
+#  [GIỮ NGUYÊN] Issues
+# ══════════════════════════════════════════════════════════════
 
 async def create_issue(db: AsyncSession, session_id: int, issue_data: dict) -> Issue:
-    """Lưu một issue được phát hiện"""
     issue = Issue(session_id=session_id, **issue_data)
     db.add(issue)
     await db.commit()
@@ -66,147 +97,493 @@ async def create_issue(db: AsyncSession, session_id: int, issue_data: dict) -> I
 
 
 async def create_issues_bulk(db: AsyncSession, session_id: int, issues_data: List[dict]):
-    """Lưu nhiều issues cùng lúc"""
-    issues = [Issue(session_id=session_id, **data) for data in issues_data]
+    """Bulk insert issues với log."""
+    safe_data = []
+    for d in issues_data:
+        clean = {k: v for k, v in d.items()
+                 if k in ["issue_type", "severity", "title", "description",
+                           "file_path", "line_number", "code_snippet",
+                           "suggestion", "cwe_id", "agreed_severity",
+                           "is_false_positive", "confidence",
+                           "source_agents", "owasp_category", "discussion_notes"]}
+        safe_data.append(clean)
+
+    issues = [Issue(session_id=session_id, **data) for data in safe_data]
     db.add_all(issues)
     await db.commit()
+    w9logger.db_write("issues", "BULK INSERT", None,
+                      f"{len(issues)} issues cho session {session_id}")
 
 
-async def get_session_issues(db: AsyncSession, session_id: int) -> List[Issue]:
-    """Lấy tất cả issues của một session"""
-    result = await db.execute(select(Issue).where(Issue.session_id == session_id))
-    return result.scalars().all()
+async def get_session_issues(db: AsyncSession, session_id: int,
+                              issue_type: str = None,
+                              severity: str = None) -> List[Issue]:
+    q = select(Issue).where(Issue.session_id == session_id)
+    if issue_type:
+        q = q.where(Issue.issue_type == issue_type)
+    if severity:
+        q = q.where(Issue.severity == severity)
+    result = await db.execute(q)
+    rows = result.scalars().all()
+    w9logger.db_read("issues", f"session={session_id} type={issue_type} sev={severity}", len(rows))
+    return rows
 
 
-# ========== TestResults ==========
+# ══════════════════════════════════════════════════════════════
+#  [GIỮ NGUYÊN] TestResults
+# ══════════════════════════════════════════════════════════════
 
 async def create_test_results_bulk(db: AsyncSession, session_id: int, tests_data: List[dict]):
-    """Lưu nhiều test results cùng lúc"""
-    tests = [TestResult(session_id=session_id, **data) for data in tests_data]
+    allowed = ["test_name", "test_code", "language", "status", "output",
+               "error_message", "execution_time", "suite_name", "framework", "stack_trace"]
+    safe = [{k: v for k, v in d.items() if k in allowed} for d in tests_data]
+    tests = [TestResult(session_id=session_id, **data) for data in safe]
     db.add_all(tests)
     await db.commit()
+    w9logger.db_write("test_results", "BULK INSERT", None,
+                      f"{len(tests)} test results cho session {session_id}")
 
 
 async def get_session_tests(db: AsyncSession, session_id: int) -> List[TestResult]:
-    """Lấy kết quả tests của một session"""
     result = await db.execute(select(TestResult).where(TestResult.session_id == session_id))
     return result.scalars().all()
 
 
-# ========== AgentConversation ==========
+# ══════════════════════════════════════════════════════════════
+#  [GIỮ NGUYÊN] AgentConversation
+# ══════════════════════════════════════════════════════════════
 
 async def save_conversation(db: AsyncSession, session_id: int,
                              agent_name: str, role: str,
-                             content: str, token_count: int = 0):
-    """Lưu một tin nhắn trong hội thoại agent"""
+                             content: str, token_count: int = 0,
+                             conversation_type: str = "ai_dialog",
+                             round_number: int = None):
     conv = AgentConversation(
-        session_id=session_id,
-        agent_name=agent_name,
-        role=role,
-        content=content,
-        token_count=token_count
+        session_id=session_id, agent_name=agent_name,
+        role=role, content=content, token_count=token_count,
+        conversation_type=conversation_type, round_number=round_number
     )
     db.add(conv)
     await db.commit()
+    w9logger.db_write("agent_conversations", "INSERT", None,
+                      f"agent={agent_name} type={conversation_type} round={round_number}")
 
 
-async def get_session_conversations(db: AsyncSession, session_id: int) -> List[AgentConversation]:
-    """Lấy toàn bộ lịch sử hội thoại của session"""
+async def save_discussion_rounds_bulk(db: AsyncSession, session_id: int,
+                                       rounds: list):
+    """Lưu 5 vòng thảo luận từ DiscussionOrchestrator."""
+    for r in rounds:
+        args_json = json.dumps(
+            r.arguments if hasattr(r, "arguments") else {},
+            ensure_ascii=False
+        )
+        dr = DiscussionRound(
+            session_id=session_id,
+            round_number=r.round_number if hasattr(r, "round_number") else 0,
+            topic=r.topic if hasattr(r, "topic") else "",
+            participants=",".join(r.participants) if hasattr(r, "participants") else "",
+            arguments_json=args_json,
+            verdict=r.verdict if hasattr(r, "verdict") else "",
+            reasoning=r.reasoning if hasattr(r, "reasoning") else "",
+        )
+        db.add(dr)
+
+    await db.commit()
+    w9logger.db_write("discussion_rounds", "BULK INSERT", None,
+                      f"{len(rounds)} rounds cho session {session_id}")
+
+
+async def get_session_conversations(db: AsyncSession, session_id: int,
+                                    agent: str = None,
+                                    conv_type: str = None) -> List[AgentConversation]:
+    q = (select(AgentConversation)
+         .where(AgentConversation.session_id == session_id)
+         .order_by(AgentConversation.created_at))
+    if agent:
+        q = q.where(AgentConversation.agent_name == agent)
+    if conv_type:
+        q = q.where(AgentConversation.conversation_type == conv_type)
+    result = await db.execute(q)
+    rows = result.scalars().all()
+    w9logger.db_read("agent_conversations",
+                     f"session={session_id} agent={agent} type={conv_type}", len(rows))
+    return rows
+
+
+async def get_discussion_rounds(db: AsyncSession, session_id: int) -> List[DiscussionRound]:
     result = await db.execute(
-        select(AgentConversation)
-        .where(AgentConversation.session_id == session_id)
-        .order_by(AgentConversation.created_at)
+        select(DiscussionRound)
+        .where(DiscussionRound.session_id == session_id)
+        .order_by(DiscussionRound.round_number)
     )
     return result.scalars().all()
 
 
-# ========== Report ==========
+# ══════════════════════════════════════════════════════════════
+#  [GIỮ NGUYÊN] Report
+# ══════════════════════════════════════════════════════════════
 
 async def create_report(db: AsyncSession, session_id: int, report_data: dict) -> Report:
-    """Tạo báo cáo tổng hợp"""
-    report = Report(session_id=session_id, **report_data)
+    allowed = ["summary", "full_report", "total_issues", "critical_count", "high_count",
+               "medium_count", "low_count", "tests_passed", "tests_failed",
+               "recommendation", "posted_to_github",
+               "overall_score_after_discussion", "false_positive_count",
+               "sandbox_pass_count", "sandbox_fail_count", "report_file_path"]
+    safe = {k: v for k, v in report_data.items() if k in allowed}
+    report = Report(session_id=session_id, **safe)
     db.add(report)
     await db.commit()
     await db.refresh(report)
+    w9logger.db_write("reports", "INSERT", report.id, f"session {session_id}")
     return report
 
 
+async def update_report_github_posted(db: AsyncSession, session_id: int,
+                                       comment_url: str = None):
+    """Đánh dấu báo cáo đã được post lên GitHub."""
+    values = {"posted_to_github": True}
+    await db.execute(update(Report).where(Report.session_id == session_id).values(**values))
+    await db.commit()
+    w9logger.db_write("reports", "UPDATE", None,
+                      f"posted_to_github=True comment_url={comment_url}")
+
+
 async def get_session_report(db: AsyncSession, session_id: int) -> Optional[Report]:
-    """Lấy báo cáo của một session"""
     result = await db.execute(select(Report).where(Report.session_id == session_id))
     return result.scalar_one_or_none()
 
 
-# ========== FAQ ==========
+# ══════════════════════════════════════════════════════════════
+#  [GIỮ NGUYÊN] FAQ
+# ══════════════════════════════════════════════════════════════
 
 async def upsert_faq(db: AsyncSession, category: str, question: str,
                       answer: str, related_cwe: str = None,
                       example_bad: str = None, example_good: str = None):
-    """Thêm mới hoặc cập nhật FAQ (tăng occurrence_count nếu đã tồn tại)"""
-    # Tìm FAQ tương tự
     result = await db.execute(
-        select(FAQEntry).where(
-            FAQEntry.category == category,
-            FAQEntry.question == question
-        )
+        select(FAQEntry).where(FAQEntry.category == category, FAQEntry.question == question)
     )
     existing = result.scalar_one_or_none()
-
     if existing:
         existing.occurrence_count += 1
         existing.last_seen = datetime.utcnow()
     else:
-        faq = FAQEntry(
-            category=category,
-            question=question,
-            answer=answer,
-            related_cwe=related_cwe,
-            example_bad=example_bad,
-            example_good=example_good
-        )
-        db.add(faq)
+        db.add(FAQEntry(category=category, question=question, answer=answer,
+                        related_cwe=related_cwe, example_bad=example_bad, example_good=example_good))
     await db.commit()
 
 
 async def get_top_faqs(db: AsyncSession, limit: int = 20) -> List[FAQEntry]:
-    """Lấy top FAQ phổ biến nhất"""
     result = await db.execute(
-        select(FAQEntry)
-        .order_by(desc(FAQEntry.occurrence_count))
-        .limit(limit)
+        select(FAQEntry).order_by(desc(FAQEntry.occurrence_count)).limit(limit)
     )
     return result.scalars().all()
 
 
 async def get_faqs_by_category(db: AsyncSession, category: str) -> List[FAQEntry]:
-    """Lấy FAQ theo danh mục"""
     result = await db.execute(
-        select(FAQEntry)
-        .where(FAQEntry.category == category)
+        select(FAQEntry).where(FAQEntry.category == category)
         .order_by(desc(FAQEntry.occurrence_count))
     )
     return result.scalars().all()
 
 
-# ========== Statistics ==========
+# ══════════════════════════════════════════════════════════════
+#  [MỚI - Tuần 9] PullRequest
+# ══════════════════════════════════════════════════════════════
 
-async def get_statistics(db: AsyncSession) -> dict:
-    """Thống kê tổng quan hệ thống"""
-    total_sessions = await db.execute(select(func.count(ReviewSession.id)))
-    total_issues = await db.execute(select(func.count(Issue.id)))
-    total_tests = await db.execute(select(func.count(TestResult.id)))
-    passed_tests = await db.execute(
-        select(func.count(TestResult.id)).where(TestResult.status == "passed")
+async def upsert_pull_request(db: AsyncSession, pr_data: dict) -> PullRequest:
+    """
+    Thêm mới hoặc cập nhật PullRequest.
+    Key: (repo_name, pr_number)
+    """
+    result = await db.execute(
+        select(PullRequest).where(
+            PullRequest.repo_name == pr_data.get("repo_name", ""),
+            PullRequest.pr_number == pr_data.get("pr_number", 0)
+        )
     )
-    avg_score = await db.execute(
-        select(func.avg(ReviewSession.overall_score))
-        .where(ReviewSession.status == "completed")
+    existing = result.scalar_one_or_none()
+    allowed = ["pr_number", "pr_title", "pr_url", "repo_name", "author",
+               "base_branch", "head_branch", "pr_status", "pr_body",
+               "labels", "reviewers", "additions", "deletions",
+               "changed_files", "platform", "platform_pr_id",
+               "merged_at", "closed_at"]
+
+    if existing:
+        for k, v in pr_data.items():
+            if k in allowed and hasattr(existing, k):
+                setattr(existing, k, v)
+        existing.review_count += 1
+        existing.last_reviewed_at = datetime.utcnow()
+        existing.updated_at = datetime.utcnow()
+        await db.commit()
+        await db.refresh(existing)
+        w9logger.db_write("pull_requests", "UPDATE", existing.id,
+                          f"PR #{existing.pr_number} [{existing.repo_name}] review_count={existing.review_count}")
+        return existing
+    else:
+        safe = {k: v for k, v in pr_data.items() if k in allowed}
+        pr = PullRequest(**safe, review_count=1, last_reviewed_at=datetime.utcnow())
+        db.add(pr)
+        await db.commit()
+        await db.refresh(pr)
+        w9logger.db_write("pull_requests", "INSERT", pr.id,
+                          f"PR #{pr.pr_number} [{pr.repo_name}]")
+        return pr
+
+
+async def get_pull_requests(db: AsyncSession,
+                             repo_name: str = None,
+                             pr_status: str = None,
+                             author: str = None,
+                             limit: int = 50,
+                             offset: int = 0) -> tuple[List[PullRequest], int]:
+    """Lấy danh sách PRs với filter + pagination. Returns (items, total_count)."""
+    q = select(PullRequest)
+    count_q = select(func.count(PullRequest.id))
+
+    filters = []
+    if repo_name:
+        filters.append(PullRequest.repo_name == repo_name)
+    if pr_status:
+        filters.append(PullRequest.pr_status == pr_status)
+    if author:
+        filters.append(PullRequest.author == author)
+
+    if filters:
+        q = q.where(and_(*filters))
+        count_q = count_q.where(and_(*filters))
+
+    total = (await db.execute(count_q)).scalar()
+    q = q.order_by(desc(PullRequest.last_reviewed_at)).limit(limit).offset(offset)
+    result = await db.execute(q)
+    rows = result.scalars().all()
+
+    w9logger.db_read("pull_requests",
+                     f"repo={repo_name or '*'} status={pr_status or '*'} author={author or '*'}",
+                     len(rows))
+    return rows, total
+
+
+async def get_pr_by_number(db: AsyncSession, repo_name: str, pr_number: int) -> Optional[PullRequest]:
+    result = await db.execute(
+        select(PullRequest).where(
+            PullRequest.repo_name == repo_name,
+            PullRequest.pr_number == pr_number
+        )
     )
+    return result.scalar_one_or_none()
+
+
+# ══════════════════════════════════════════════════════════════
+#  [MỚI - Tuần 9] GitComment
+# ══════════════════════════════════════════════════════════════
+
+async def save_git_comment(db: AsyncSession, session_id: int,
+                            comment_result, pr_number: int,
+                            repo_name: str) -> GitComment:
+    """Lưu kết quả post comment vào database."""
+    gc = GitComment(
+        session_id=session_id,
+        pr_number=pr_number,
+        repo_name=repo_name,
+        platform=comment_result.platform,
+        comment_id=str(comment_result.comment_id) if comment_result.comment_id else None,
+        comment_url=comment_result.comment_url,
+        is_dry_run=comment_result.is_dry_run,
+        success=comment_result.success,
+        http_status=comment_result.http_status,
+        error_message=comment_result.error_message,
+        body_length=comment_result.posted_length,
+        original_length=comment_result.original_length,
+        truncated=comment_result.truncated,
+        elapsed_ms=comment_result.elapsed_ms,
+    )
+    db.add(gc)
+    await db.commit()
+    await db.refresh(gc)
+    w9logger.db_write("git_comments", "INSERT", gc.id,
+                      f"PR #{pr_number} success={gc.success} dry_run={gc.is_dry_run}")
+    return gc
+
+
+async def get_comment_history(db: AsyncSession, session_id: int = None,
+                               repo_name: str = None) -> List[GitComment]:
+    q = select(GitComment).order_by(desc(GitComment.posted_at))
+    if session_id:
+        q = q.where(GitComment.session_id == session_id)
+    if repo_name:
+        q = q.where(GitComment.repo_name == repo_name)
+    result = await db.execute(q)
+    return result.scalars().all()
+
+
+# ══════════════════════════════════════════════════════════════
+#  [MỚI - Tuần 9] SystemLog
+# ══════════════════════════════════════════════════════════════
+
+async def write_system_log(db: AsyncSession,
+                            level: str,
+                            source: str,
+                            event_type: str,
+                            message: str,
+                            details: dict = None,
+                            session_id: int = None,
+                            pr_number: int = None,
+                            repo_name: str = None,
+                            http_method: str = None,
+                            http_url: str = None,
+                            http_status: int = None,
+                            elapsed_ms: float = None):
+    """Ghi một dòng log vào bảng system_logs."""
+    log_entry = SystemLog(
+        level=level,
+        source=source,
+        event_type=event_type,
+        message=message,
+        details=json.dumps(details, ensure_ascii=False) if details else None,
+        session_id=session_id,
+        pr_number=pr_number,
+        repo_name=repo_name,
+        http_method=http_method,
+        http_url=http_url,
+        http_status=http_status,
+        elapsed_ms=elapsed_ms,
+    )
+    db.add(log_entry)
+    await db.commit()
+
+
+async def get_system_logs(db: AsyncSession,
+                           level: str = None,
+                           source: str = None,
+                           event_type: str = None,
+                           session_id: int = None,
+                           repo_name: str = None,
+                           limit: int = 100,
+                           offset: int = 0) -> tuple[List[SystemLog], int]:
+    """Lấy system logs với filter + pagination."""
+    q = select(SystemLog)
+    count_q = select(func.count(SystemLog.id))
+
+    filters = []
+    if level:
+        filters.append(SystemLog.level == level.upper())
+    if source:
+        filters.append(SystemLog.source == source)
+    if event_type:
+        filters.append(SystemLog.event_type == event_type)
+    if session_id:
+        filters.append(SystemLog.session_id == session_id)
+    if repo_name:
+        filters.append(SystemLog.repo_name == repo_name)
+
+    if filters:
+        q = q.where(and_(*filters))
+        count_q = count_q.where(and_(*filters))
+
+    total = (await db.execute(count_q)).scalar()
+    q = q.order_by(desc(SystemLog.created_at)).limit(limit).offset(offset)
+    result = await db.execute(q)
+    rows = result.scalars().all()
+
+    w9logger.db_read("system_logs",
+                     f"level={level or '*'} source={source or '*'} event={event_type or '*'}",
+                     len(rows))
+    return rows, total
+
+
+# ══════════════════════════════════════════════════════════════
+#  [MỚI - Tuần 9] History API queries
+# ══════════════════════════════════════════════════════════════
+
+async def get_pr_history(db: AsyncSession, pr_id: int = None,
+                          repo_name: str = None,
+                          pr_number: int = None) -> dict:
+    """
+    Lấy lịch sử đầy đủ của một PR:
+    review sessions, issues, conversations, comments, reports.
+    """
+    # Lấy tất cả sessions của PR này
+    q = select(ReviewSession)
+    if repo_name and pr_number:
+        q = q.where(ReviewSession.repo_name == repo_name,
+                    ReviewSession.pr_number == pr_number)
+    elif pr_id:
+        # Lookup PR trước
+        pr_result = await db.execute(select(PullRequest).where(PullRequest.id == pr_id))
+        pr = pr_result.scalar_one_or_none()
+        if pr:
+            q = q.where(ReviewSession.repo_name == pr.repo_name,
+                        ReviewSession.pr_number == pr.pr_number)
+
+    q = q.order_by(desc(ReviewSession.created_at))
+    sessions_result = await db.execute(q)
+    sessions = sessions_result.scalars().all()
+
+    history = []
+    for s in sessions:
+        issues = await get_session_issues(db, s.id)
+        conversations = await get_session_conversations(db, s.id)
+        report = await get_session_report(db, s.id)
+        comments = await get_comment_history(db, s.id)
+        dr = await get_discussion_rounds(db, s.id)
+
+        history.append({
+            "session_id": s.id,
+            "status": s.status,
+            "overall_score": s.overall_score,
+            "created_at": s.created_at.isoformat() if s.created_at else None,
+            "completed_at": s.completed_at.isoformat() if s.completed_at else None,
+            "issues_count": len(issues),
+            "conversations_count": len(conversations),
+            "discussion_rounds": len(dr),
+            "report_exists": report is not None,
+            "comment_posted": any(c.success for c in comments),
+        })
 
     return {
-        "total_sessions": total_sessions.scalar() or 0,
-        "total_issues": total_issues.scalar() or 0,
-        "total_tests": total_tests.scalar() or 0,
-        "passed_tests": passed_tests.scalar() or 0,
-        "avg_score": round(avg_score.scalar() or 0, 1),
+        "repo_name": repo_name,
+        "pr_number": pr_number,
+        "total_reviews": len(sessions),
+        "review_history": history,
+    }
+
+
+async def get_statistics(db: AsyncSession) -> dict:
+    """Thống kê tổng quan hệ thống — mở rộng Tuần 9."""
+    total_sessions  = (await db.execute(select(func.count(ReviewSession.id)))).scalar()
+    total_issues    = (await db.execute(select(func.count(Issue.id)))).scalar()
+    total_tests     = (await db.execute(select(func.count(TestResult.id)))).scalar()
+    passed_tests    = (await db.execute(
+        select(func.count(TestResult.id)).where(TestResult.status == "passed")
+    )).scalar()
+    avg_score       = (await db.execute(
+        select(func.avg(ReviewSession.overall_score)).where(ReviewSession.status == "completed")
+    )).scalar()
+
+    # Week 9 extras
+    total_prs       = (await db.execute(select(func.count(PullRequest.id)))).scalar()
+    total_comments  = (await db.execute(select(func.count(GitComment.id)))).scalar()
+    successful_comments = (await db.execute(
+        select(func.count(GitComment.id)).where(GitComment.success == True)
+    )).scalar()
+    total_logs      = (await db.execute(select(func.count(SystemLog.id)))).scalar()
+    error_logs      = (await db.execute(
+        select(func.count(SystemLog.id)).where(SystemLog.level == "ERROR")
+    )).scalar()
+
+    return {
+        "total_sessions":      total_sessions or 0,
+        "total_issues":        total_issues or 0,
+        "total_tests":         total_tests or 0,
+        "passed_tests":        passed_tests or 0,
+        "avg_score":           round(avg_score or 0, 1),
+        # Week 9
+        "total_pull_requests": total_prs or 0,
+        "total_git_comments":  total_comments or 0,
+        "successful_comments": successful_comments or 0,
+        "total_system_logs":   total_logs or 0,
+        "error_log_count":     error_logs or 0,
     }
