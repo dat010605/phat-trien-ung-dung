@@ -392,16 +392,14 @@ class AsyncPRQueue:
                     consensus=consensus,
                 )
                 pipeline_result["final_report"] = report_data.get("full_report") or ""
+                pipeline_result["final_report_path"] = report_data.get("file_path") or ""
 
             # 5. Lưu DB & Post comment qua Week 9 Integration
             #    dry_run=False khi PR thật + có token → post comment LIVE lên GitHub
             live_token = None
             is_mock_pr = task.platform == "mock" or task.repo_name == "unknown/repo" or task.pr_number == 0
             if not settings.MOCK_MODE and not is_mock_pr:
-                if task.installation_id:
-                    from core import github_app_auth
-                    live_token = await github_app_auth.get_installation_token(task.installation_id)
-                live_token = live_token or settings.GITHUB_TOKEN
+                live_token = await self._resolve_github_token(task)
             integrator = Week9PipelineIntegration(db, settings)
             post_res = await integrator.run_post_pipeline(
                 session_id=db_session.id,
@@ -417,6 +415,10 @@ class AsyncPRQueue:
                 github_token=live_token,
                 dry_run=live_token is None,
             )
+
+            discussion = pipeline_result.get("discussion") or {}
+            final_score = discussion.get("overall_score") if isinstance(discussion, dict) else 0
+            await crud.update_session_status(db, db_session.id, "completed", final_score or 0)
 
             task.result_summary = {
                 "session_id": db_session.id,
@@ -434,16 +436,42 @@ class AsyncPRQueue:
                 "post_result": post_res.get("steps_completed", [])
             }
 
-    async def _fetch_code_diff(self, task: QueueTask) -> str:
-        """Lấy lại diff/file PR từ GitHub khi task không mang diff (worker fallback)."""
+    async def _resolve_github_token(self, task: QueueTask) -> Optional[str]:
+        """
+        Ưu tiên installation token của GitHub App để comment dưới danh nghĩa bot.
+        Nếu webhook/task không mang installation_id, tra DB theo repo_full_name.
+        Chỉ fallback GITHUB_TOKEN khi App thực sự không khả dụng.
+        """
         from config import settings
         from core import github_app_auth
+
+        installation_id = task.installation_id
+        if not installation_id:
+            async with AsyncSessionLocal() as db:
+                installation_id = await crud.get_installation_id_for_repo(db, task.repo_name)
+        if not installation_id:
+            # DB chưa đồng bộ installation → hỏi thẳng GitHub App API theo repo
+            installation_id = await github_app_auth.get_repo_installation_id(task.repo_name)
+        if installation_id:
+            token = await github_app_auth.get_installation_token(installation_id)
+            if token:
+                w10logger.info(
+                    f"[Queue] Dùng GitHub App installation token (installation={installation_id}) "
+                    f"cho PR #{task.pr_number} [{task.repo_name}]"
+                )
+                return token
+            w10logger.warning(
+                f"[Queue] Không lấy được installation token (installation={installation_id}). "
+                "Kiểm tra GITHUB_APP_ID, private key và quyền 'Issues: write' của App — "
+                "tạm fallback GITHUB_TOKEN (có thể bị 403 với PAT)"
+            )
+        return settings.GITHUB_TOKEN or None
+
+    async def _fetch_code_diff(self, task: QueueTask) -> str:
+        """Lấy lại diff/file PR từ GitHub khi task không mang diff (worker fallback)."""
         from core.github_client import GitHubClient
 
-        token = None
-        if task.installation_id:
-            token = await github_app_auth.get_installation_token(task.installation_id)
-        token = token or settings.GITHUB_TOKEN
+        token = await self._resolve_github_token(task)
         if not token or not task.repo_name or task.repo_name in ("unknown/repo", "example/myapp"):
             return ""
         try:

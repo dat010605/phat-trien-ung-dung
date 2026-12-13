@@ -141,3 +141,48 @@ def test_build_code_diff_fetches_content_when_patch_missing(monkeypatch):
     assert "Nội dung đầy đủ của app/login.py" in diff
     assert "password = 'admin'" in diff
 
+
+async def test_week9_saves_final_report(db):
+    """Pipeline phải lưu Final Report vào bảng reports (tránh 404 trên web)."""
+    from core.week9_pipeline_integration import Week9PipelineIntegration
+
+    s = await crud.create_session(db, pr_number=3, pr_title="Report PR",
+                                  repo_name=f"o/r-{uuid.uuid4().hex[:6]}")
+    pipeline_result = {
+        "reviewer": {"issues": [{"title": "bug", "severity": "medium"}]},
+        "security": {"vulnerabilities": [{"title": "xss", "severity": "high"}]},
+        "qa": {"tests_passed": 1, "tests_failed": 0},
+        "discussion": {"overall_score": 77.0, "recommendation": "NEEDS_WORK"},
+        "final_report": "# Full Report X",
+    }
+    integrator = Week9PipelineIntegration(db)
+    await integrator._save_final_report(
+        s.id, {"pr_number": 3, "pr_title": "Report PR"}, pipeline_result)
+
+    report = await crud.get_session_report(db, s.id)
+    assert report is not None
+    assert report.full_report == "# Full Report X"
+    assert report.total_issues == 2
+    assert report.high_count == 1 and report.medium_count == 1
+
+
+async def test_report_endpoint_falls_back_for_legacy_session(client, db):
+    """Session chưa có row Report vẫn trả markdown 200 thay vì 404."""
+    username = f"rp_{uuid.uuid4().hex[:8]}"
+    r = await client.post("/api/auth/register", json={
+        "username": username, "full_name": "R", "password": "password123"})
+    assert r.status_code == 200
+
+    repo = f"{username}/app-{uuid.uuid4().hex[:6]}"
+    db.add(GithubInstallation(installation_id=88, account_login=username,
+                              repo_full_name=repo))
+    await db.commit()
+    s = await crud.create_session(db, pr_number=2, pr_title="Legacy PR", repo_name=repo)
+    await crud.create_issue(db, s.id, {
+        "issue_type": "security", "severity": "high", "title": "XSS injection"})
+
+    headers = {"Authorization": f"Bearer {r.json()['token']}"}
+    res = await client.get(f"/api/history/pr/{s.id}/report?format=markdown", headers=headers)
+    assert res.status_code == 200
+    assert "XSS injection" in res.text
+

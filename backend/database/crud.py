@@ -133,6 +133,17 @@ async def get_installation_owner(db: AsyncSession, account_login: str) -> Option
     return res.scalar_one_or_none()
 
 
+async def get_installation_id_for_repo(db: AsyncSession, repo_full_name: str) -> Optional[int]:
+    """Lấy installation_id đang active của repo (dùng khi task/webhook thiếu installation_id)."""
+    res = await db.execute(
+        select(GithubInstallation.installation_id).where(
+            GithubInstallation.repo_full_name == repo_full_name,
+            GithubInstallation.is_active == True,
+        )
+    )
+    return res.scalar_one_or_none()
+
+
 # ══════════════════════════════════════════════════════════════
 #  [MỚI - Multi-user] Quota lượt quét / tháng
 # ══════════════════════════════════════════════════════════════

@@ -152,6 +152,14 @@ class Week9PipelineIntegration:
             w9logger.error(f"Bước 4 thất bại: {e}")
             overall["errors"].append(f"save_detected_issues: {e}")
 
+        # ── 4b. Lưu Final Report vào bảng reports ─────────────────────
+        try:
+            await self._save_final_report(session_id, pr_data, pipeline_result)
+            overall["steps_completed"].append("save_final_report")
+        except Exception as e:
+            w9logger.error(f"Lưu Final Report thất bại: {e}")
+            overall["errors"].append(f"save_final_report: {e}")
+
         # ── 5. POST comment lên GitHub/GitLab ─────────────────────────
         try:
             w9logger.info("Bước 5/5: POST Final Report lên GitHub/GitLab PR comment")
@@ -424,6 +432,59 @@ class Week9PipelineIntegration:
             "posted_length":    comment_result.posted_length,
             "elapsed_ms":       comment_result.elapsed_ms,
         }
+
+    async def _save_final_report(self, session_id: int, pr_data: dict,
+                                 pipeline_result: dict) -> int:
+        """
+        Lưu Final Report vào bảng reports để web đọc được qua
+        GET /api/history/pr/{session_id}/report.
+        """
+        from database import crud
+
+        report_markdown = pipeline_result.get("final_report", "")
+        if not report_markdown:
+            report_markdown = self._generate_minimal_report(pr_data, pipeline_result)
+
+        existing = await crud.get_session_report(self.db, session_id)
+        if existing:
+            existing.full_report = report_markdown
+            if not existing.summary:
+                existing.summary = f"Báo cáo review PR #{pr_data.get('pr_number', 0)}"
+            await self.db.commit()
+            w9logger.db_write("reports", "UPDATE", existing.id, f"session {session_id}")
+            return existing.id
+
+        reviewer   = pipeline_result.get("reviewer", {}) or {}
+        security   = pipeline_result.get("security", {}) or {}
+        qa         = pipeline_result.get("qa", {}) or {}
+        discussion = pipeline_result.get("discussion", {}) or {}
+
+        issues = list(reviewer.get("issues", [])) + list(security.get("vulnerabilities", []))
+        counts = {"critical": 0, "high": 0, "medium": 0, "low": 0}
+        for issue in issues:
+            sev = (issue.get("agreed_severity") or issue.get("severity") or "medium").lower()
+            if sev in counts:
+                counts[sev] += 1
+
+        report = await crud.create_report(self.db, session_id, {
+            "summary": discussion.get("consensus_summary")
+                       or f"Review PR #{pr_data.get('pr_number', 0)} hoàn tất.",
+            "full_report": report_markdown,
+            "total_issues": len(issues),
+            "critical_count": counts["critical"],
+            "high_count": counts["high"],
+            "medium_count": counts["medium"],
+            "low_count": counts["low"],
+            "tests_passed": qa.get("tests_passed", 0),
+            "tests_failed": qa.get("tests_failed", 0),
+            "recommendation": discussion.get("recommendation") or "NEEDS_WORK",
+            "overall_score_after_discussion": discussion.get("overall_score"),
+            "false_positive_count": len(discussion.get("false_positives", []) or []),
+            "sandbox_pass_count": 0,
+            "sandbox_fail_count": 0,
+            "report_file_path": pipeline_result.get("final_report_path") or None,
+        })
+        return report.id
 
     def _generate_minimal_report(self, pr_data: dict, pipeline_result: dict) -> str:
         """Sinh báo cáo tối giản khi không có Final Report đầy đủ."""

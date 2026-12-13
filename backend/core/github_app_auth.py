@@ -36,6 +36,29 @@ def create_app_jwt() -> str:
     return jwt.encode(payload, _load_private_key(), algorithm="RS256")
 
 
+async def get_repo_installation_id(repo_full_name: str) -> Optional[int]:
+    """
+    Hỏi GitHub App API installation nào đã cài cho repo.
+    Dùng khi webhook/task thiếu installation_id và DB chưa đồng bộ.
+    """
+    if not is_configured() or not repo_full_name:
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.get(
+                f"{BASE_URL}/repos/{repo_full_name}/installation",
+                headers={
+                    "Authorization": f"Bearer {create_app_jwt()}",
+                    "Accept": "application/vnd.github+json",
+                },
+            )
+        if resp.status_code != 200:
+            return None
+        return resp.json().get("id")
+    except Exception:
+        return None
+
+
 async def get_installation_token(installation_id: int) -> Optional[str]:
     """Xin token cho installation, trả None nếu GitHub từ chối / App chưa cấu hình."""
     if not is_configured():

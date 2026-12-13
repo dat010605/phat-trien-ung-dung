@@ -54,6 +54,48 @@ async def _get_session_or_deny(db: AsyncSession, user: User, session_id: int):
     return session
 
 
+def _severity_counts(issues) -> dict:
+    counts = {"critical": 0, "high": 0, "medium": 0, "low": 0}
+    for i in issues:
+        sev = (i.agreed_severity or i.severity or "medium").lower()
+        if sev in counts:
+            counts[sev] += 1
+    return counts
+
+
+def _fallback_report_markdown(session, issues, tests) -> str:
+    """Dựng báo cáo từ dữ liệu DB cho các session cũ chưa lưu bảng reports."""
+    counts = _severity_counts(issues)
+    passed = sum(1 for t in tests if (t.status or "").lower() == "passed")
+    failed = sum(1 for t in tests if (t.status or "").lower() == "failed")
+
+    lines = [
+        f"# 🤖 Báo cáo DevSecOps — PR #{session.pr_number}",
+        "",
+        f"**{session.pr_title}**",
+        "",
+        f"- Repository: `{session.repo_name or 'N/A'}`",
+        f"- Trạng thái: `{session.status}` | Điểm: {session.overall_score or 0}/100",
+        f"- Tổng vấn đề: **{len(issues)}** "
+        f"(critical {counts['critical']}, high {counts['high']}, "
+        f"medium {counts['medium']}, low {counts['low']})",
+        f"- Unit tests: ✅ {passed} passed | ❌ {failed} failed",
+        "",
+        "## Chi tiết vấn đề",
+        "",
+    ]
+    if not issues:
+        lines.append("Không phát hiện vấn đề nào.")
+    for i in issues[:30]:
+        sev = (i.agreed_severity or i.severity or "unknown").upper()
+        lines.append(f"- **[{sev}] {i.title}** — `{i.file_path or 'N/A'}`")
+        if i.description:
+            lines.append(f"  {i.description}")
+        if i.suggestion:
+            lines.append(f"  _Gợi ý:_ {i.suggestion}")
+    return "\n".join(lines)
+
+
 # ─────────────────────────────────────────────────────────────
 #  Pydantic Models (Request bodies)
 # ─────────────────────────────────────────────────────────────
@@ -401,7 +443,37 @@ async def get_session_report(
 
     report = await crud.get_session_report(db, session_id)
     if not report:
-        raise HTTPException(status_code=404, detail="Chưa có báo cáo cho session này")
+        # Session cũ/pipeline lỗi lưu report: dựng báo cáo từ issues + tests đã lưu
+        issues = await crud.get_session_issues(db, session_id)
+        tests = await crud.get_session_tests(db, session_id)
+        counts = _severity_counts(issues)
+        fallback_md = _fallback_report_markdown(session, issues, tests)
+        if format == "markdown":
+            return PlainTextResponse(content=fallback_md, media_type="text/markdown")
+        return {
+            "session_id":       session_id,
+            "pr_number":        session.pr_number,
+            "pr_title":         session.pr_title,
+            "summary":          f"Báo cáo dựng từ dữ liệu đã lưu cho PR #{session.pr_number}.",
+            "recommendation":   "",
+            "overall_score":    session.overall_score,
+            "score_after_discussion": None,
+            "total_issues":     len(issues),
+            "critical_count":   counts["critical"],
+            "high_count":       counts["high"],
+            "medium_count":     counts["medium"],
+            "low_count":        counts["low"],
+            "tests_passed":     sum(1 for t in tests if (t.status or "").lower() == "passed"),
+            "tests_failed":     sum(1 for t in tests if (t.status or "").lower() == "failed"),
+            "false_positive_count": sum(1 for i in issues if i.is_false_positive),
+            "sandbox_pass":     0,
+            "sandbox_fail":     0,
+            "posted_to_github": False,
+            "report_file_path": None,
+            "full_report_length": len(fallback_md),
+            "created_at":       None,
+            "fallback":         True,
+        }
 
     if format == "markdown":
         return PlainTextResponse(
