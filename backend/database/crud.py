@@ -12,7 +12,7 @@ Giữ nguyên các operations cũ từ Tuần 5.
 """
 import json
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, update, func, desc, and_, or_, text
+from sqlalchemy import select, update, delete, func, desc, and_, or_, text
 from datetime import datetime
 from typing import List, Optional
 import sys
@@ -70,6 +70,19 @@ async def get_all_sessions(db: AsyncSession, limit: int = 50,
     filter_str = f"repo={repo_name or '*'} status={status or '*'}"
     w9logger.db_read("review_sessions", filter_str, len(rows))
     return rows
+
+
+async def delete_session(db: AsyncSession, session_id: int) -> bool:
+    """Xóa session và toàn bộ dữ liệu con. Trả về False nếu không tồn tại."""
+    found = await db.execute(select(ReviewSession.id).where(ReviewSession.id == session_id))
+    if found.scalar_one_or_none() is None:
+        return False
+    for model in (GitComment, DiscussionRound, Report, AgentConversation, TestResult, Issue):
+        await db.execute(delete(model).where(model.session_id == session_id))
+    await db.execute(delete(ReviewSession).where(ReviewSession.id == session_id))
+    await db.commit()
+    w9logger.db_write("review_sessions", "DELETE", session_id, "cascade children")
+    return True
 
 
 async def update_session_status(db: AsyncSession, session_id: int,

@@ -620,14 +620,54 @@ function renderPrTable(prs) {
           ${pr.quality_score != null ? pr.quality_score.toFixed(1) : '--'}/10
         </td>
         <td class="py-3 px-4 text-center">${statusBadge}</td>
-        <td class="py-3 px-4 text-right">
-          <button class="px-3 py-1 bg-cyan-600 text-white rounded text-xs hover:bg-cyan-500 transition-colors">
+        <td class="py-3 px-4 text-right space-x-2 whitespace-nowrap">
+          <button class="px-3 py-1 bg-cyan-600 text-white rounded text-xs hover:bg-cyan-500 transition-colors" onclick="event.stopPropagation(); selectPrForDetail(${Number(pr.session_id || pr.pr_id) || 0})">
             Xem Chi Tiết ➔
+          </button>
+          <button class="px-3 py-1 bg-red-600 text-white rounded text-xs hover:bg-red-500 transition-colors" onclick="event.stopPropagation(); deletePullRequest(${Number(pr.session_id || pr.pr_id) || 0}, '${escapeHtml(String(pr.pr_id))}')">
+            Xóa
           </button>
         </td>
       </tr>
     `;
   }).join('');
+}
+
+async function deletePullRequest(sessionId, prNumber) {
+  if (!confirm(`Xóa Pull Request #${prNumber} khỏi danh sách theo dõi? Thao tác này không thể hoàn tác.`)) return;
+
+  try {
+    const res = await fetch(`/api/history/issues/${encodeURIComponent(sessionId)}`, {
+      method: 'DELETE',
+      headers: getAuthHeaders()
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showToast(data.detail || 'Không thể xóa Pull Request.', 'error');
+      return;
+    }
+
+    const wasSelected = selectedPrData && String(selectedPrData.session_id) === String(sessionId);
+    // Giữ selectedPrData trong lúc tải lại để loadPullRequests không tự chọn PR khác
+    await loadPullRequests();
+    if (wasSelected) {
+      selectedPrData = null;
+      resetPrDetailView();
+    }
+    showToast(`Đã xóa Pull Request #${prNumber}.`, 'success');
+  } catch (e) {
+    showToast('Lỗi kết nối khi xóa Pull Request.', 'error');
+  }
+}
+
+function resetPrDetailView() {
+  document.getElementById('selected-pr-title').innerText = 'Chọn một PR từ danh sách trên để xem';
+  document.getElementById('selected-pr-meta').innerText = 'Repository: -- | Nhánh: -- | Tác giả: --';
+  const statusEl = document.getElementById('selected-pr-status');
+  statusEl.className = 'badge badge-low text-xs';
+  statusEl.innerText = 'Sẵn sàng';
+  document.getElementById('pr-detail-discussion-stream').innerHTML = '<div class="text-center py-16 text-gray-500 text-xs">Vui lòng chọn một PR để hiển thị luồng tranh biện của 3 Agent.</div>';
+  document.getElementById('pr-detail-final-report').innerHTML = '<div class="text-center py-16 text-gray-500 text-xs">Bản báo cáo tổng hợp (Final Report) sẽ xuất hiện tại đây khi chọn PR.</div>';
 }
 
 async function selectPrForDetail(sessionIdOrPrId) {

@@ -159,6 +159,23 @@ async def get_pr_full_history(
 #  HISTORY — Session-level detail
 # ════════════════════════════════════════════════════════════
 
+@history_router.delete(
+    "/issues/{issue_id}",
+    summary="[W9] Xóa một Pull Request khỏi danh sách theo dõi"
+)
+async def delete_history_issue(
+    issue_id: int,
+    db: AsyncSession = Depends(get_db),
+):
+    """Xóa session review (dòng PR trên Dashboard) và toàn bộ issues/báo cáo liên quan."""
+    w9logger.info(f"DELETE /api/history/issues/{issue_id}")
+
+    if not await crud.delete_session(db, issue_id):
+        raise HTTPException(status_code=404, detail="Không tìm thấy PR/Issue cần xóa")
+
+    return {"status": "deleted", "id": issue_id}
+
+
 @history_router.get(
     "/pr/{session_id}/conversations",
     summary="[W9] Lịch sử hội thoại đầy đủ của 3 Agent",
