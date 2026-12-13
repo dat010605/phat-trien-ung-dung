@@ -3,7 +3,7 @@ Database connection và khởi tạo hỗ trợ PostgreSQL & các hệ quản tr
 Chuẩn hóa theo kiến trúc bất đồng bộ (Asyncpg + SQLAlchemy 2.0)
 """
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from .models import Base
 import sys
 import os
@@ -66,11 +66,42 @@ AsyncSessionLocal = async_sessionmaker(
 )
 
 
+def _ensure_columns(sync_engine, sync_url: str):
+    """
+    create_all() không thêm cột vào bảng đã tồn tại. Thêm tối thiểu các cột
+    multi-user cho DB đang chạy trên VPS; lỗi "column exists" được bỏ qua.
+    """
+    ts = "TIMESTAMP" if "postgres" in sync_url else "DATETIME"
+    ddl = [
+        "ALTER TABLE users ADD COLUMN plan VARCHAR(20) DEFAULT 'free'",
+        "ALTER TABLE users ADD COLUMN monthly_scans_used INTEGER DEFAULT 0",
+        "ALTER TABLE users ADD COLUMN monthly_scan_limit INTEGER DEFAULT 20",
+        f"ALTER TABLE users ADD COLUMN quota_reset_at {ts}",
+        "ALTER TABLE review_sessions ADD COLUMN repo_full_name VARCHAR(200)",
+    ]
+    with sync_engine.connect() as conn:
+        for stmt in ddl:
+            try:
+                conn.execute(text(stmt))
+                conn.commit()
+            except Exception:
+                conn.rollback()  # PostgreSQL abort transaction khi lỗi; SQLite bỏ qua
+        try:
+            conn.execute(text(
+                "UPDATE review_sessions SET repo_full_name = repo_name "
+                "WHERE repo_full_name IS NULL"
+            ))
+            conn.commit()
+        except Exception:
+            conn.rollback()
+
+
 async def init_db():
     """Khởi tạo database, tạo tất cả bảng an toàn không deadlock DDL"""
     try:
         sync_engine = create_engine(sync_db_url, pool_pre_ping=True)
         Base.metadata.create_all(sync_engine)
+        _ensure_columns(sync_engine, sync_db_url)
         sync_engine.dispose()
         db_type = "PostgreSQL (VPS Production)" if "postgres" in sync_db_url else "Database"
         print(f"✅ {db_type} đã được kết nối và tạo bảng thành công!")

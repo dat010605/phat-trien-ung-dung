@@ -61,6 +61,15 @@
         <span class="text-xs font-semibold text-gray-200 truncate" id="sidebar-user-name">Trần An Toàn (Sec Lead)</span>
       </div>
       <div class="text-[10px] text-cyan-400 font-mono mt-0.5" id="sidebar-user-role">Security Lead / Admin</div>
+      <div class="mt-2 hidden" id="sidebar-quota">
+        <div class="flex items-center justify-between text-[10px] text-gray-400 font-mono">
+          <span>Lượt quét tháng này</span>
+          <span id="sidebar-quota-text">0 / 20 PR</span>
+        </div>
+        <div class="w-full bg-gray-800 rounded-full h-1.5 mt-1">
+          <div id="sidebar-quota-bar" class="bg-cyan-500 h-1.5 rounded-full" style="width:0%"></div>
+        </div>
+      </div>
     </div>
 
     <div class="sidebar-footer">
@@ -436,7 +445,37 @@
     <!-- MÀN HÌNH 4: CẤU HÌNH KẾT NỐI (SETTINGS & REPOSITORIES) -->
     <!-- ══════════════════════════════════════════════════════ -->
     <div id="page-settings" class="page p-6 space-y-6">
-      
+
+      <!-- PHẦN 0: GITHUB APP — REPO ĐÃ KẾT NỐI -->
+      <div class="bg-[#161b22] border border-gray-800 rounded-xl p-5 shadow-lg">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 pb-3 border-b border-gray-800">
+          <div>
+            <h2 class="text-base font-bold text-white flex items-center gap-2">
+              <span>🔗</span> GitHub App — Repositories Đã Kết Nối
+            </h2>
+            <p class="text-xs text-gray-400 mt-1">Cài GitHub App vào tài khoản của bạn để hệ thống tự động quét PR và cô lập dữ liệu theo từng người dùng</p>
+          </div>
+          <button class="btn-primary text-xs" onclick="connectGitHubApp()">
+            + Kết nối GitHub Repository
+          </button>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="bg-gray-900/60 text-gray-400 uppercase font-mono border-b border-gray-800">
+              <tr>
+                <th class="py-3 px-4">Repository</th>
+                <th class="py-3 px-4">Tài Khoản / Tổ Chức</th>
+                <th class="py-3 px-4">Installation</th>
+                <th class="py-3 px-4">Trạng Thái</th>
+              </tr>
+            </thead>
+            <tbody id="connected-repos-tbody" class="divide-y divide-gray-800/60 text-gray-200">
+              <tr><td colspan="4" class="py-6 text-center text-gray-500">Chưa kết nối repository nào.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
       <!-- PHẦN 1: BẬT/TẮT TỰ ĐỘNG QUÉT CHO TỪNG REPOSITORY -->
       <div class="bg-[#161b22] border border-gray-800 rounded-xl p-5 shadow-lg">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 pb-3 border-b border-gray-800">
@@ -613,6 +652,15 @@
 
       <!-- Panel: Login -->
       <form id="auth-panel-login" class="space-y-3 text-xs" onsubmit="submitLogin(event)">
+        <button type="button" onclick="startGitHubOAuth()" class="w-full py-2.5 px-4 rounded-lg bg-[#24292f] hover:bg-[#32383f] border border-gray-600 text-white font-semibold flex items-center justify-center gap-2 transition">
+          <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
+          <span>Đăng nhập bằng GitHub</span>
+        </button>
+        <div class="flex items-center gap-2 text-gray-500 text-[11px]">
+          <div class="h-px bg-gray-800 flex-1"></div>
+          <span>HOẶC ĐĂNG NHẬP BẰNG TÀI KHOẢN</span>
+          <div class="h-px bg-gray-800 flex-1"></div>
+        </div>
         <div>
           <label class="block text-gray-400 mb-1">Tên đăng nhập hoặc Email</label>
           <input type="text" id="login-username" required placeholder="vd: sec_lead hoặc email@..." class="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-white focus:border-cyan-500 outline-none" />

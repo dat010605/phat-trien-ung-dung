@@ -9,7 +9,11 @@ import os
 import time
 
 from api.auth_routes import get_current_user_dep, require_security_lead
+from config import settings
 from database.models import User
+from database.database import get_db
+from database import crud
+from sqlalchemy.ext.asyncio import AsyncSession
 
 settings_router = APIRouter(prefix="/api/settings", tags=["Settings & Repositories"])
 
@@ -60,11 +64,16 @@ def save_settings(data: Dict[str, Any]) -> bool:
         return False
 
 @settings_router.get("")
-async def get_settings():
-    """Lấy toàn bộ cấu hình hệ thống hiện tại"""
+async def get_settings(current_user: User = Depends(get_current_user_dep)):
+    """Lấy toàn bộ cấu hình hệ thống hiện tại (che PAT/webhook secret với non-admin)"""
+    cfg = load_settings()
+    if current_user.role != "security_lead":
+        cfg = {**cfg, "git": {**(cfg.get("git") or {}),
+                              "personal_access_token": "",
+                              "webhook_secret": ""}}
     return {
         "status": "success",
-        "settings": load_settings()
+        "settings": cfg
     }
 
 @settings_router.post("")
@@ -91,12 +100,41 @@ async def update_settings(
     }
 
 @settings_router.get("/repositories")
-async def list_repositories():
-    """Lấy danh sách các Repository đang được theo dõi"""
+async def list_repositories(current_user: User = Depends(get_current_user_dep)):
+    """Lấy danh sách các Repository đang được theo dõi (user chỉ thấy repo của mình)"""
     cfg = load_settings()
+    repos = cfg.get("repositories", [])
+    if current_user.role != "security_lead":
+        repos = [r for r in repos if r.get("owner") == current_user.username]
     return {
         "status": "success",
-        "repositories": cfg.get("repositories", [])
+        "repositories": repos
+    }
+
+
+@settings_router.get("/installations")
+async def list_my_installations(db: AsyncSession = Depends(get_db),
+                                current_user: User = Depends(get_current_user_dep)):
+    """Danh sách repo người dùng hiện tại đã cài GitHub App (xem được review)."""
+    allowed = await crud.allowed_repo_names(db, current_user)
+    if allowed is None:  # admin
+        rows = await crud.list_installations(db)
+    else:
+        rows = await crud.list_installations(db, account_login=current_user.username)
+    return {
+        "status": "success",
+        "install_app_url": f"https://github.com/apps/{settings.GITHUB_APP_SLUG}/installations/new" if settings.GITHUB_APP_SLUG else "",
+        "items": [
+            {
+                "repo_full_name": r.repo_full_name,
+                "account_login": r.account_login,
+                "installation_id": r.installation_id,
+                "is_active": r.is_active,
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+            }
+            for r in rows
+        ],
+        "allowed_repos": allowed,
     }
 
 class AddRepoRequest(BaseModel):

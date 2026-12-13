@@ -112,7 +112,8 @@ class AnalyticsService:
         }
     }
 
-    async def get_faq_and_stats(self, db: AsyncSession, repo_name: Optional[str] = None) -> Dict[str, Any]:
+    async def get_faq_and_stats(self, db: AsyncSession, repo_name: Optional[str] = None,
+                                repo_names: Optional[List[str]] = None) -> Dict[str, Any]:
         """
         Thuật toán phân tích tổng hợp:
         1. Phân loại & đếm tỷ lệ lỗi Logic vs Bảo mật
@@ -128,9 +129,13 @@ class AnalyticsService:
 
         # ── 1. Đọc danh sách Issues ──────────────────────────────────────────
         issue_query = select(Issue)
-        if repo_name:
-            issue_query = issue_query.join(ReviewSession).where(ReviewSession.repo_name == repo_name)
-        
+        if repo_name or repo_names is not None:
+            issue_query = issue_query.join(ReviewSession)
+            if repo_name:
+                issue_query = issue_query.where(ReviewSession.repo_name == repo_name)
+            else:
+                issue_query = issue_query.where(ReviewSession.repo_name.in_(repo_names))
+
         issue_rows = (await db.execute(issue_query)).scalars().all()
         total_issues = len(issue_rows)
 
@@ -254,9 +259,13 @@ class AnalyticsService:
 
         # ── 5. Thống kê Unit Test Results ─────────────────────────────────────
         test_query = select(TestResult)
-        if repo_name:
-            test_query = test_query.join(ReviewSession).where(ReviewSession.repo_name == repo_name)
-        
+        if repo_name or repo_names is not None:
+            test_query = test_query.join(ReviewSession)
+            if repo_name:
+                test_query = test_query.where(ReviewSession.repo_name == repo_name)
+            else:
+                test_query = test_query.where(ReviewSession.repo_name.in_(repo_names))
+
         test_rows = (await db.execute(test_query)).scalars().all()
         total_tests = len(test_rows)
         passed_tests = sum(1 for t in test_rows if (t.status or "").lower() == "passed")
@@ -273,12 +282,16 @@ class AnalyticsService:
         pr_query = select(PullRequest)
         if repo_name:
             pr_query = pr_query.where(PullRequest.repo_name == repo_name)
+        elif repo_names is not None:
+            pr_query = pr_query.where(PullRequest.repo_name.in_(repo_names))
         pr_rows = (await db.execute(pr_query)).scalars().all()
         total_prs = len(pr_rows)
 
         session_query = select(ReviewSession)
         if repo_name:
             session_query = session_query.where(ReviewSession.repo_name == repo_name)
+        elif repo_names is not None:
+            session_query = session_query.where(ReviewSession.repo_name.in_(repo_names))
         session_rows = (await db.execute(session_query)).scalars().all()
         total_sessions = len(session_rows)
 

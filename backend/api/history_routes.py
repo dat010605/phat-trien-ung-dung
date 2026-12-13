@@ -31,11 +31,27 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from database.database import get_db
 from database import crud
+from database.models import User
+from api.auth_routes import get_current_user_dep
 from core.week9_logger import w9logger
 
 history_router = APIRouter(prefix="/api/history", tags=["History — Tuần 9"])
 logs_router    = APIRouter(prefix="/api/logs",    tags=["SystemLogs — Tuần 9"])
 git_router     = APIRouter(prefix="/api/git",     tags=["GitComment — Tuần 9"])
+
+
+def _deny_unless_allowed(allowed, repo: str):
+    if allowed is not None and repo not in allowed:
+        raise HTTPException(status_code=403, detail="Bạn không có quyền truy cập repository này.")
+
+
+async def _get_session_or_deny(db: AsyncSession, user: User, session_id: int):
+    session = await crud.get_session(db, session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session không tồn tại")
+    if not await crud.can_view_session(db, user, session):
+        raise HTTPException(status_code=403, detail="Bạn không có quyền truy cập PR này.")
+    return session
 
 
 # ─────────────────────────────────────────────────────────────
@@ -71,17 +87,23 @@ async def list_pull_requests(
     limit:   int            = Query(20,   ge=1, le=100, description="Số bản ghi trả về"),
     offset:  int            = Query(0,    ge=0,         description="Vị trí bắt đầu (pagination)"),
     db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user_dep),
 ):
     w9logger.info(f"GET /api/history/prs | repo={repo} status={status} author={author} limit={limit}")
 
+    allowed = await crud.allowed_repo_names(db, current_user)
+    if repo:
+        _deny_unless_allowed(allowed, repo)
+
     prs, total = await crud.get_pull_requests(
         db, repo_name=repo, pr_status=status, author=author,
-        limit=limit, offset=offset
+        limit=limit, offset=offset, repo_names=allowed
     )
 
     # Nếu chưa có data trong bảng pull_requests → fallback về review_sessions
     if total == 0:
-        sessions = await crud.get_all_sessions(db, limit=limit, repo_name=repo, status=status)
+        sessions = await crud.get_all_sessions(db, limit=limit, repo_name=repo, status=status,
+                                               repo_names=allowed)
         w9logger.info(f"  Fallback sang review_sessions: {len(sessions)} records")
         return {
             "total": len(sessions),
@@ -143,11 +165,13 @@ async def get_pr_full_history(
     repo_name:  str,
     pr_number:  int,
     db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user_dep),
 ):
     """Xem lịch sử tất cả lần review của một PR cụ thể."""
     full_repo = f"{repo_owner}/{repo_name}"
     w9logger.info(f"GET /api/history/prs/{full_repo}/{pr_number}")
 
+    _deny_unless_allowed(await crud.allowed_repo_names(db, current_user), full_repo)
     history = await crud.get_pr_history(db, repo_name=full_repo, pr_number=pr_number)
     if not history["review_history"]:
         raise HTTPException(status_code=404, detail=f"Không tìm thấy lịch sử cho PR #{pr_number} trong {full_repo}")
@@ -166,10 +190,16 @@ async def get_pr_full_history(
 async def delete_history_issue(
     issue_id: int,
     db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user_dep),
 ):
     """Xóa session review (dòng PR trên Dashboard) và toàn bộ issues/báo cáo liên quan."""
     w9logger.info(f"DELETE /api/history/issues/{issue_id}")
 
+    session = await crud.get_session(db, issue_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Không tìm thấy PR/Issue cần xóa")
+    if not await crud.can_view_session(db, current_user, session):
+        raise HTTPException(status_code=403, detail="Bạn không có quyền xóa PR của người khác.")
     if not await crud.delete_session(db, issue_id):
         raise HTTPException(status_code=404, detail="Không tìm thấy PR/Issue cần xóa")
 
@@ -190,10 +220,11 @@ async def get_pr_conversations(
     conv_type:    Optional[str] = Query(None, description="ai_dialog|discussion_intro|cross_validation|sandbox_integration|fp_elimination|severity_consensus"),
     include_full: bool          = Query(False, description="True = trả về content đầy đủ (không cắt)"),
     db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user_dep),
 ):
     w9logger.info(f"GET /api/history/pr/{session_id}/conversations | agent={agent} type={conv_type}")
 
-    session = await crud.get_session(db, session_id)
+    session = await _get_session_or_deny(db, current_user, session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session không tồn tại")
 
@@ -255,10 +286,11 @@ async def get_pr_issues(
     severity:   Optional[str] = Query(None, description="critical|high|medium|low|info"),
     fp_only:    bool          = Query(False, description="Chỉ hiển thị False Positives đã loại bỏ"),
     db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user_dep),
 ):
     w9logger.info(f"GET /api/history/pr/{session_id}/issues | type={issue_type} sev={severity}")
 
-    session = await crud.get_session(db, session_id)
+    session = await _get_session_or_deny(db, current_user, session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session không tồn tại")
 
@@ -314,13 +346,12 @@ async def get_pr_issues(
 async def get_discussion_log(
     session_id: int,
     db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user_dep),
 ):
     """Xem lại toàn bộ quá trình thảo luận chéo 5 vòng."""
     w9logger.info(f"GET /api/history/pr/{session_id}/discussion")
 
-    session = await crud.get_session(db, session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail="Session không tồn tại")
+    session = await _get_session_or_deny(db, current_user, session_id)
 
     dr = await crud.get_discussion_rounds(db, session_id)
 
@@ -361,13 +392,12 @@ async def get_session_report(
     session_id:  int,
     format:      str = Query("json", description="json | markdown"),
     db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user_dep),
 ):
     """Xem báo cáo tổng hợp. format=markdown trả về raw Markdown text."""
     w9logger.info(f"GET /api/history/pr/{session_id}/report | format={format}")
 
-    session = await crud.get_session(db, session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail="Session không tồn tại")
+    session = await _get_session_or_deny(db, current_user, session_id)
 
     report = await crud.get_session_report(db, session_id)
     if not report:
@@ -411,9 +441,11 @@ async def get_session_report(
 async def get_git_comment_history(
     session_id: int,
     db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user_dep),
 ):
     w9logger.info(f"GET /api/history/pr/{session_id}/git-comments")
 
+    await _get_session_or_deny(db, current_user, session_id)
     comments = await crud.get_comment_history(db, session_id=session_id)
     return {
         "session_id": session_id,

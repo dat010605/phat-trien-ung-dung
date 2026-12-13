@@ -11,14 +11,17 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from database.database import get_db
 from sqlalchemy import select
 from database import crud
-from database.models import Issue, ReviewSession
+from database.models import Issue, ReviewSession, User
+from api.auth_routes import get_current_user_dep
 
 router = APIRouter()
 
 
 @router.get("/sessions", summary="Lấy danh sách tất cả review sessions")
-async def get_sessions(db: AsyncSession = Depends(get_db)):
-    sessions = await crud.get_all_sessions(db)
+async def get_sessions(db: AsyncSession = Depends(get_db),
+                       current_user: User = Depends(get_current_user_dep)):
+    allowed = await crud.allowed_repo_names(db, current_user)
+    sessions = await crud.get_all_sessions(db, repo_names=allowed)
     return [
         {
             "id": s.id,
@@ -37,10 +40,13 @@ async def get_sessions(db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/sessions/{session_id}", summary="Chi tiết một session")
-async def get_session_detail(session_id: int, db: AsyncSession = Depends(get_db)):
+async def get_session_detail(session_id: int, db: AsyncSession = Depends(get_db),
+                             current_user: User = Depends(get_current_user_dep)):
     session = await crud.get_session(db, session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
+    if not await crud.can_view_session(db, current_user, session):
+        raise HTTPException(status_code=403, detail="Bạn không có quyền truy cập PR này.")
 
     issues = await crud.get_session_issues(db, session_id)
     tests = await crud.get_session_tests(db, session_id)
@@ -133,8 +139,9 @@ async def get_faqs_by_category(category: str, db: AsyncSession = Depends(get_db)
 
 
 @router.get("/statistics", summary="Thống kê tổng quan hệ thống")
-async def get_statistics(db: AsyncSession = Depends(get_db)):
-    stats = await crud.get_statistics(db)
+async def get_statistics(db: AsyncSession = Depends(get_db),
+                         current_user: User = Depends(get_current_user_dep)):
+    stats = await crud.get_statistics(db, repo_names=await crud.allowed_repo_names(db, current_user))
     return stats
 
 
@@ -146,7 +153,8 @@ async def get_statistics(db: AsyncSession = Depends(get_db)):
             summary="[Tuần 5] Xem lịch sử hội thoại của các Agent")
 async def get_session_conversations(session_id: int,
                                      agent: str = Query(None, description="Lọc theo agent: reviewer|security|qa|orchestrator"),
-                                     db: AsyncSession = Depends(get_db)):
+                                     db: AsyncSession = Depends(get_db),
+                                     current_user: User = Depends(get_current_user_dep)):
     """
     Xem toàn bộ lịch sử hội thoại (prompts + responses) của từng Agent
     trong một phiên review. Hữu ích để audit và debug.
@@ -154,6 +162,8 @@ async def get_session_conversations(session_id: int,
     session = await crud.get_session(db, session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
+    if not await crud.can_view_session(db, current_user, session):
+        raise HTTPException(status_code=403, detail="Bạn không có quyền truy cập PR này.")
 
     conversations = await crud.get_session_conversations(db, session_id)
 
@@ -186,7 +196,8 @@ async def get_session_conversations(session_id: int,
 async def get_issues_by_type(session_id: int,
                               issue_type: str = Query(None, description="logic|security"),
                               severity: str = Query(None, description="critical|high|medium|low|info"),
-                              db: AsyncSession = Depends(get_db)):
+                              db: AsyncSession = Depends(get_db),
+                              current_user: User = Depends(get_current_user_dep)):
     """
     Xem danh sách issues với filter theo loại (logic/security) và severity.
     Cho phép so sánh kết quả của Agent 1 vs Agent 2.
@@ -194,6 +205,8 @@ async def get_issues_by_type(session_id: int,
     session = await crud.get_session(db, session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
+    if not await crud.can_view_session(db, current_user, session):
+        raise HTTPException(status_code=403, detail="Bạn không có quyền truy cập PR này.")
 
     issues = await crud.get_session_issues(db, session_id)
 
@@ -243,15 +256,17 @@ async def get_issues_by_type(session_id: int,
 
 @router.get("/pipeline/status",
             summary="[Tuần 5] Trạng thái pipeline - thống kê Agent 1 vs Agent 2")
-async def get_pipeline_status(db: AsyncSession = Depends(get_db)):
+async def get_pipeline_status(db: AsyncSession = Depends(get_db),
+                              current_user: User = Depends(get_current_user_dep)):
     """
     Thống kê hoạt động của Sequential Pipeline:
     - Bao nhiêu PR đã được xử lý
     - Agent 1 và Agent 2 tìm được gì
     - FAQ phổ biến nhất
     """
-    sessions = await crud.get_all_sessions(db)
-    stats = await crud.get_statistics(db)
+    allowed = await crud.allowed_repo_names(db, current_user)
+    sessions = await crud.get_all_sessions(db, repo_names=allowed)
+    stats = await crud.get_statistics(db, repo_names=allowed)
     top_faqs = await crud.get_top_faqs(db, limit=5)
 
     # Tổng số issues theo loại
@@ -292,11 +307,15 @@ async def get_pipeline_status(db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/issues", summary="Lịch sử lỗi của mọi review session (cho trang Lịch sử)")
-async def get_all_issues(limit: int = Query(200, ge=1, le=1000), db: AsyncSession = Depends(get_db)):
+async def get_all_issues(limit: int = Query(200, ge=1, le=1000), db: AsyncSession = Depends(get_db),
+                         current_user: User = Depends(get_current_user_dep)):
+    allowed = await crud.allowed_repo_names(db, current_user)
     q = (select(Issue, ReviewSession.repo_name)
          .join(ReviewSession, Issue.session_id == ReviewSession.id)
-         .where(Issue.is_false_positive.is_(False))
-         .order_by(Issue.id.desc()).limit(limit))
+         .where(Issue.is_false_positive.is_(False)))
+    if allowed is not None:
+        q = q.where(ReviewSession.repo_name.in_(allowed))
+    q = q.order_by(Issue.id.desc()).limit(limit)
     return {"issues": [
         {
             "created_at": i.created_at.isoformat() if i.created_at else "",

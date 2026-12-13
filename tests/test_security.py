@@ -54,6 +54,41 @@ async def test_webhook_accepts_valid_signature(client):
     assert r.status_code == 200
 
 
+async def test_delete_pr_requires_login_and_cascades(client):
+    assert (await client.delete("/api/history/issues/999999")).status_code == 401
+
+    import uuid
+    r = await client.post("/api/auth/register", json={
+        "username": f"deleter_{uuid.uuid4().hex[:8]}", "full_name": "x", "password": "password123"})
+    assert r.status_code == 200
+    headers = {"Authorization": f"Bearer {r.json()['token']}"}
+
+    assert (await client.delete("/api/history/issues/999999", headers=headers)).status_code == 404
+
+    from database.database import AsyncSessionLocal
+    from database import crud
+    from database.models import Issue, User, GithubInstallation
+    from sqlalchemy import select
+    async with AsyncSessionLocal() as db:
+        # user chỉ thấy repo mình sở hữu → gắn installation cho user này
+        repo = f"isolation/delete-{uuid.uuid4().hex[:6]}"
+        u = (await db.execute(select(User).where(User.username == r.json()["user"]["username"]))).scalar_one()
+        db.add(GithubInstallation(installation_id=1, account_login=u.username,
+                                  repo_full_name=repo))
+        await db.commit()
+        s = await crud.create_session(db, pr_number=9999, pr_title="Delete me",
+                                      repo_name=repo)
+        await crud.create_issue(db, s.id, {"issue_type": "logic", "severity": "low", "title": "x"})
+
+    resp = await client.delete(f"/api/history/issues/{s.id}", headers=headers)
+    assert resp.status_code == 200
+    assert resp.json() == {"status": "deleted", "id": s.id}
+
+    async with AsyncSessionLocal() as db:
+        assert await crud.get_session(db, s.id) is None
+        assert (await db.execute(select(Issue).where(Issue.session_id == s.id))).scalars().all() == []
+
+
 def test_default_secrets_rejected():
     from config import Settings
     with pytest.raises(ValueError):

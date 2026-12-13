@@ -26,6 +26,7 @@ pydantic-settings==2.5.2
 
 # ===== Security / Webhook signature verify =====
 cryptography==43.0.1
+PyJWT==2.9.0
 
 # ===== Sandbox (agent QA chạy pytest sinh bởi AI lúc runtime) =====
 pytest==8.3.3

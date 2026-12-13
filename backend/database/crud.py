@@ -23,9 +23,132 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from database.models import (
     ReviewSession, Issue, TestResult,
     AgentConversation, Report, FAQEntry,
-    PullRequest, GitComment, SystemLog, DiscussionRound
+    PullRequest, GitComment, SystemLog, DiscussionRound,
+    User, GithubInstallation
 )
 from core.week9_logger import w9logger
+
+
+# ══════════════════════════════════════════════════════════════
+#  [MỚI - Multi-user] Phân quyền & Cô lập dữ liệu
+# ══════════════════════════════════════════════════════════════
+
+async def allowed_repo_names(db: AsyncSession, user: "User") -> Optional[List[str]]:
+    """
+    Trả về list repo_full_name user được xem, hoặc None nếu admin (xem tất cả).
+    User thường: repo cài GitHub App thuộc account của họ (account_login == username).
+    """
+    if user.role == "security_lead":
+        return None
+    rows = await db.execute(
+        select(GithubInstallation.repo_full_name).where(
+            GithubInstallation.account_login == user.username,
+            GithubInstallation.is_active == True,
+        )
+    )
+    return [r[0] for r in rows.all()]
+
+
+def _session_in_allowed(session: "ReviewSession", allowed: Optional[List[str]]) -> bool:
+    if allowed is None:
+        return True
+    name = session.repo_full_name or session.repo_name or ""
+    return name in allowed
+
+
+async def can_view_session(db: AsyncSession, user: "User", session: "ReviewSession") -> bool:
+    return _session_in_allowed(session, await allowed_repo_names(db, user))
+
+
+# ══════════════════════════════════════════════════════════════
+#  [MỚI - Multi-user] GithubInstallation
+# ══════════════════════════════════════════════════════════════
+
+async def upsert_installation(db: AsyncSession, installation_id: int,
+                               account_login: str, repo_full_names: List[str],
+                               is_active: bool = True):
+    """Đồng bộ 1 installation + danh sách repo (từ webhook installation / installation_repositories)."""
+    res = await db.execute(
+        select(GithubInstallation).where(GithubInstallation.installation_id == installation_id)
+    )
+    first = res.scalars().first()
+    if first:
+        first.account_login = account_login
+        first.is_active = is_active
+
+    for repo in repo_full_names:
+        res = await db.execute(
+            select(GithubInstallation).where(GithubInstallation.repo_full_name == repo)
+        )
+        row = res.scalar_one_or_none()
+        if row:
+            row.installation_id = installation_id
+            row.account_login = account_login
+            row.is_active = is_active
+        elif is_active:
+            db.add(GithubInstallation(
+                installation_id=installation_id,
+                account_login=account_login,
+                repo_full_name=repo,
+                is_active=True,
+            ))
+    await db.commit()
+
+
+async def remove_installation_repos(db: AsyncSession, installation_id: int,
+                                     repo_full_names: List[str]):
+    for repo in repo_full_names:
+        await db.execute(
+            delete(GithubInstallation).where(
+                GithubInstallation.installation_id == installation_id,
+                GithubInstallation.repo_full_name == repo,
+            )
+        )
+    await db.commit()
+
+
+async def list_installations(db: AsyncSession, account_login: str = None) -> List[GithubInstallation]:
+    q = select(GithubInstallation).where(GithubInstallation.is_active == True)
+    if account_login:
+        q = q.where(GithubInstallation.account_login == account_login)
+    result = await db.execute(q.order_by(GithubInstallation.created_at.desc()))
+    return result.scalars().all()
+
+
+async def set_installation_active(db: AsyncSession, installation_id: int, is_active: bool):
+    await db.execute(
+        update(GithubInstallation)
+        .where(GithubInstallation.installation_id == installation_id)
+        .values(is_active=is_active)
+    )
+    await db.commit()
+
+
+async def get_installation_owner(db: AsyncSession, account_login: str) -> Optional["User"]:
+    """Tìm user ứng với account/tổ chức GitHub đã cài App."""
+    res = await db.execute(
+        select(User).where(or_(User.username == account_login,
+                               User.github_username == account_login)).limit(1)
+    )
+    return res.scalar_one_or_none()
+
+
+# ══════════════════════════════════════════════════════════════
+#  [MỚI - Multi-user] Quota lượt quét / tháng
+# ══════════════════════════════════════════════════════════════
+
+async def check_and_consume_quota(db: AsyncSession, user: "User") -> bool:
+    """Reset theo tháng nếu cần; True nếu còn lượt và tăng monthly_scans_used."""
+    now = datetime.utcnow()
+    if user.quota_reset_at is None or user.quota_reset_at.month != now.month or user.quota_reset_at.year != now.year:
+        user.monthly_scans_used = 0
+        user.quota_reset_at = now
+    if user.plan == "free" and user.monthly_scans_used >= user.monthly_scan_limit:
+        await db.commit()
+        return False
+    user.monthly_scans_used += 1
+    await db.commit()
+    return True
 
 
 # ══════════════════════════════════════════════════════════════
@@ -33,11 +156,13 @@ from core.week9_logger import w9logger
 # ══════════════════════════════════════════════════════════════
 
 async def create_session(db: AsyncSession, pr_number: int, pr_title: str,
-                          pr_url: str = "", repo_name: str = "", author: str = "") -> ReviewSession:
+                          pr_url: str = "", repo_name: str = "", author: str = "",
+                          repo_full_name: str = None) -> ReviewSession:
     """Tạo phiên review mới."""
     session = ReviewSession(
         pr_number=pr_number, pr_title=pr_title,
         pr_url=pr_url, repo_name=repo_name,
+        repo_full_name=repo_full_name or repo_name,
         author=author, status="running"
     )
     db.add(session)
@@ -57,11 +182,14 @@ async def get_session(db: AsyncSession, session_id: int) -> Optional[ReviewSessi
 
 async def get_all_sessions(db: AsyncSession, limit: int = 50,
                             repo_name: str = None,
-                            status: str = None) -> List[ReviewSession]:
+                            status: str = None,
+                            repo_names: List[str] = None) -> List[ReviewSession]:
     """Lấy sessions với filter tùy chọn."""
     q = select(ReviewSession).order_by(desc(ReviewSession.created_at))
     if repo_name:
         q = q.where(ReviewSession.repo_name == repo_name)
+    if repo_names is not None:
+        q = q.where(ReviewSession.repo_name.in_(repo_names))
     if status:
         q = q.where(ReviewSession.status == status)
     q = q.limit(limit)
@@ -351,7 +479,8 @@ async def get_pull_requests(db: AsyncSession,
                              pr_status: str = None,
                              author: str = None,
                              limit: int = 50,
-                             offset: int = 0) -> tuple[List[PullRequest], int]:
+                             offset: int = 0,
+                             repo_names: List[str] = None) -> tuple[List[PullRequest], int]:
     """Lấy danh sách PRs với filter + pagination. Returns (items, total_count)."""
     q = select(PullRequest)
     count_q = select(func.count(PullRequest.id))
@@ -359,6 +488,8 @@ async def get_pull_requests(db: AsyncSession,
     filters = []
     if repo_name:
         filters.append(PullRequest.repo_name == repo_name)
+    if repo_names is not None:
+        filters.append(PullRequest.repo_name.in_(repo_names))
     if pr_status:
         filters.append(PullRequest.pr_status == pr_status)
     if author:
@@ -564,28 +695,41 @@ async def get_pr_history(db: AsyncSession, pr_id: int = None,
     }
 
 
-async def get_statistics(db: AsyncSession) -> dict:
-    """Thống kê tổng quan hệ thống — mở rộng Tuần 9."""
-    total_sessions  = (await db.execute(select(func.count(ReviewSession.id)))).scalar()
-    total_issues    = (await db.execute(select(func.count(Issue.id)))).scalar()
-    total_tests     = (await db.execute(select(func.count(TestResult.id)))).scalar()
-    passed_tests    = (await db.execute(
-        select(func.count(TestResult.id)).where(TestResult.status == "passed")
+async def get_statistics(db: AsyncSession, repo_names: List[str] = None) -> dict:
+    """Thống kê tổng quan — lọc theo repo user được xem khi repo_names != None."""
+    def scoped_sessions(q):
+        return q.where(ReviewSession.repo_name.in_(repo_names)) if repo_names is not None else q
+
+    def joined(col, child, fk):
+        q = select(col).join(ReviewSession, child.session_id == ReviewSession.id)
+        return q.where(ReviewSession.repo_name.in_(repo_names)) if repo_names is not None else q
+
+    total_sessions = (await db.execute(scoped_sessions(select(func.count(ReviewSession.id))))).scalar()
+    total_issues = (await db.execute(joined(func.count(Issue.id), Issue, Issue.session_id))).scalar()
+    total_tests = (await db.execute(joined(func.count(TestResult.id), TestResult, TestResult.session_id))).scalar()
+    passed_tests = (await db.execute(
+        joined(func.count(TestResult.id), TestResult, TestResult.session_id).where(TestResult.status == "passed")
     )).scalar()
-    avg_score       = (await db.execute(
-        select(func.avg(ReviewSession.overall_score)).where(ReviewSession.status == "completed")
+    avg_score = (await db.execute(
+        scoped_sessions(select(func.avg(ReviewSession.overall_score))).where(ReviewSession.status == "completed")
     )).scalar()
 
     # Week 9 extras
-    total_prs       = (await db.execute(select(func.count(PullRequest.id)))).scalar()
-    total_comments  = (await db.execute(select(func.count(GitComment.id)))).scalar()
+    pr_q = select(func.count(PullRequest.id))
+    if repo_names is not None:
+        pr_q = pr_q.where(PullRequest.repo_name.in_(repo_names))
+    total_prs = (await db.execute(pr_q)).scalar()
+    total_comments = (await db.execute(
+        joined(func.count(GitComment.id), GitComment, GitComment.session_id)
+    )).scalar()
     successful_comments = (await db.execute(
-        select(func.count(GitComment.id)).where(GitComment.success == True)
+        joined(func.count(GitComment.id), GitComment, GitComment.session_id).where(GitComment.success == True)
     )).scalar()
-    total_logs      = (await db.execute(select(func.count(SystemLog.id)))).scalar()
-    error_logs      = (await db.execute(
-        select(func.count(SystemLog.id)).where(SystemLog.level == "ERROR")
-    )).scalar()
+    log_q = select(func.count(SystemLog.id))
+    if repo_names is not None:
+        log_q = log_q.where(SystemLog.repo_name.in_(repo_names))
+    total_logs = (await db.execute(log_q)).scalar()
+    error_logs = (await db.execute(log_q.where(SystemLog.level == "ERROR"))).scalar()
 
     return {
         "total_sessions":      total_sessions or 0,

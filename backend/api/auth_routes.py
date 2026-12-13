@@ -105,6 +105,11 @@ def serialize_user(user: User) -> Dict[str, Any]:
         "avatar": user.avatar or f"https://api.dicebear.com/7.x/bottts/svg?seed={user.username}&backgroundColor=1f2937",
         "github_username": user.github_username,
         "github_connected": bool(user.github_id or user.github_username),
+        "plan": user.plan or "free",
+        "monthly_scans_used": user.monthly_scans_used or 0,
+        "monthly_scan_limit": user.monthly_scan_limit or 20,
+        "github_app_slug": settings.GITHUB_APP_SLUG,
+        "github_app_configured": bool(settings.GITHUB_APP_SLUG and settings.GITHUB_APP_ID),
         "can_edit_settings": is_admin,
         "can_view_all_prs": is_admin,
         "created_at": user.created_at.isoformat() if user.created_at else None,
@@ -305,6 +310,7 @@ async def _upsert_github_user(
     if user:
         user.github_id = gh_id
         user.github_username = gh_login
+        user.github_access_token = gh_token
         user.full_name = full_name
         if avatar:
             user.avatar = avatar
@@ -322,6 +328,10 @@ async def _upsert_github_user(
             avatar=avatar,
             github_id=gh_id,
             github_username=gh_login,
+            github_access_token=gh_token,
+            plan="free",
+            monthly_scans_used=0,
+            monthly_scan_limit=20,
             last_login_at=datetime.utcnow(),
         )
         db.add(user)
@@ -368,7 +378,6 @@ async def _sync_github_repos_to_settings(gh_token: str, owner_username: str) -> 
                 }
                 synced += 1
         cfg["repositories"] = list(existing_map.values())
-        cfg.setdefault("git", {})["personal_access_token"] = gh_token
         save_settings(cfg)
         return synced
     except Exception:
@@ -381,6 +390,8 @@ async def github_oauth_config():
     configured = bool(settings.GITHUB_CLIENT_ID and settings.GITHUB_CLIENT_SECRET)
     return {
         "oauth_configured": configured,
+        "app_slug": settings.GITHUB_APP_SLUG,
+        "app_configured": bool(settings.GITHUB_APP_SLUG and settings.GITHUB_APP_ID),
         "redirect_uri": settings.GITHUB_REDIRECT_URI,
     }
 

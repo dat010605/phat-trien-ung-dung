@@ -64,6 +64,7 @@ class ReviewSession(Base):
     pr_title     = Column(String(500), nullable=False)
     pr_url       = Column(String(1000))
     repo_name    = Column(String(200), index=True)
+    repo_full_name = Column(String(200), index=True)  # "owner/repo" — dùng để lọc theo quyền sở hữu
     author       = Column(String(100), index=True)
     status       = Column(String(50), default="pending")
     overall_score = Column(Float, default=0.0)
@@ -378,5 +379,25 @@ class User(Base):
     github_username     = Column(String(100), nullable=True)
     github_access_token = Column(String(500), nullable=True)
     is_active           = Column(Boolean, default=True)
+    # Gói Free: 20 lượt quét PR / tháng
+    plan                = Column(String(20), default="free", nullable=False)
+    monthly_scans_used  = Column(Integer, default=0, nullable=False)
+    monthly_scan_limit  = Column(Integer, default=20, nullable=False)
+    quota_reset_at      = Column(DateTime, default=datetime.utcnow)
     created_at          = Column(DateTime, default=datetime.utcnow)
     last_login_at       = Column(DateTime, nullable=True)
+
+
+# ─────────────────────────────────────────────────────────────
+#  [MỚI - Multi-user] GitHubInstallation
+# ─────────────────────────────────────────────────────────────
+class GithubInstallation(Base):
+    """Repo mà một tài khoản/tổ chức GitHub đã cài GitHub App (đồng bộ qua webhook)."""
+    __tablename__ = "github_installations"
+
+    id              = Column(Integer, primary_key=True, index=True)
+    installation_id = Column(Integer, nullable=False, index=True)
+    account_login   = Column(String(100), nullable=False, index=True)  # user/org sở hữu app install
+    repo_full_name  = Column(String(200), unique=True, nullable=False, index=True)
+    is_active       = Column(Boolean, default=True)
+    created_at      = Column(DateTime, default=datetime.utcnow)

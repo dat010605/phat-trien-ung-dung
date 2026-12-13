@@ -126,7 +126,27 @@ function updateUserUI() {
       topAvatarEl.classList.remove('hidden');
     }
     if (btnAuth) btnAuth.innerHTML = '<span>🔄</span><span class="hidden sm:inline">Đổi tài khoản</span>';
+
+    // Quota lượt quét tháng này (gói Free)
+    const quotaEl = document.getElementById('sidebar-quota');
+    if (quotaEl) {
+      quotaEl.classList.remove('hidden');
+      const used = currentUser.monthly_scans_used || 0;
+      const limit = currentUser.monthly_scan_limit || 20;
+      const textEl = document.getElementById('sidebar-quota-text');
+      const barEl = document.getElementById('sidebar-quota-bar');
+      if (textEl) textEl.innerText = `${used} / ${limit} PR miễn phí`;
+      if (barEl) {
+        const pct = Math.min(100, Math.round(used / Math.max(limit, 1) * 100));
+        barEl.style.width = pct + '%';
+        barEl.className = pct >= 100 ? 'bg-red-500 h-1.5 rounded-full'
+          : pct >= 80 ? 'bg-amber-400 h-1.5 rounded-full'
+          : 'bg-cyan-500 h-1.5 rounded-full';
+      }
+    }
   } else {
+    const quotaEl = document.getElementById('sidebar-quota');
+    if (quotaEl) quotaEl.classList.add('hidden');
     if (nameEl) nameEl.innerText = 'Chưa đăng nhập';
     if (roleEl) roleEl.innerText = 'Khách (Chỉ xem)';
     if (greetingEl) greetingEl.innerText = 'Bạn';
@@ -939,6 +959,51 @@ async function loadSettingsData() {
   } catch (e) {
     // Render defaults
   }
+  await loadGitHubInstallations();
+}
+
+async function loadGitHubInstallations() {
+  if (!currentUser) return;
+  try {
+    const res = await fetch('/api/settings/installations');
+    if (!res.ok) return;
+    const data = await res.json();
+    window.__ghInstallUrl = data.install_app_url || '';
+    const tbody = document.getElementById('connected-repos-tbody');
+    if (!tbody) return;
+    if (!data.items || data.items.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="4" class="py-6 text-center text-gray-500">Chưa kết nối repository nào. Bấm "+ Kết nối GitHub Repository" để cài GitHub App.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = data.items.map(r => `
+      <tr class="hover:bg-gray-800/40 transition-colors">
+        <td class="py-3 px-4 font-mono font-bold text-white">${escapeHtml(r.repo_full_name)}</td>
+        <td class="py-3 px-4 text-gray-300">${escapeHtml(r.account_login)}</td>
+        <td class="py-3 px-4 font-mono text-gray-400">#${escapeHtml(String(r.installation_id))}</td>
+        <td class="py-3 px-4 text-center">
+          <span class="px-2 py-0.5 rounded text-[10px] ${r.is_active ? 'bg-emerald-500/20 text-emerald-400' : 'bg-red-500/20 text-red-400'}">
+            ${r.is_active ? 'Active' : 'Suspended'}
+          </span>
+        </td>
+      </tr>
+    `).join('');
+  } catch (e) {
+    // bỏ qua: dashboard vẫn hoạt động nếu GitHub App chưa cấu hình
+  }
+}
+
+function connectGitHubApp() {
+  if (!authToken || !currentUser) {
+    showToast('Vui lòng đăng nhập bằng GitHub trước khi kết nối repository.', 'warning');
+    openAuthModal('github');
+    return;
+  }
+  const slug = currentUser.github_app_slug || window.__ghAppSlug;
+  if (!slug) {
+    showToast('Server chưa cấu hình GITHUB_APP_SLUG trong .env.', 'error');
+    return;
+  }
+  window.location.href = window.__ghInstallUrl || `https://github.com/apps/${slug}/installations/new`;
 }
 
 function renderSettings(settings) {

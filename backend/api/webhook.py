@@ -7,11 +7,13 @@ from fastapi.responses import JSONResponse
 import json
 import sys
 import os
+from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from config import settings
 from api.auth_routes import get_current_user_dep
 from core.github_client import GitHubClient
+from core import github_app_auth
 from core.pipeline import SequentialPipeline, AgentContext
 from core.orchestrator import Orchestrator
 from core.mock_data import MOCK_PULL_REQUEST, MOCK_CODE_DIFF
@@ -48,6 +50,7 @@ async def _run_week5_pipeline(pr_info: dict, code_diff: str):
             pr_title=pr_info.get("title", ""),
             pr_url=pr_info.get("url", ""),
             repo_name=pr_info.get("repo", ""),
+            repo_full_name=pr_info.get("repo_full_name") or pr_info.get("repo", ""),
             author=pr_info.get("author", "unknown"),
         )
         session_id = db_session.id
@@ -177,11 +180,12 @@ def _post_week5_comment(pr_info: dict, reviewer: dict, security: dict, qa: dict 
 # ==========================================================================
 
 @webhook_router.post("/webhook/github",
-                     summary="Nhận GitHub webhook events (Tuần 5)")
+                     summary="Nhận GitHub webhook events (Tuần 5 + Multi-user)")
 async def github_webhook(request: Request, background_tasks: BackgroundTasks):
     """
-    Endpoint nhận webhook từ GitHub khi có Pull Request mới.
-    Tuần 5: Lấy diff từ GitHub API thật (khi MOCK_MODE=False)
+    Endpoint nhận webhook từ GitHub:
+    - installation / installation_repositories: đồng bộ repo của từng khách hàng
+    - pull_request: kiểm tra quota → xin token App động → enqueue review
     """
     payload_bytes = await request.body()
     signature = request.headers.get("X-Hub-Signature-256", "")
@@ -194,35 +198,83 @@ async def github_webhook(request: Request, background_tasks: BackgroundTasks):
         raise HTTPException(status_code=403,
                             detail="Invalid webhook signature - request bị từ chối")
 
-    # --- Chỉ xử lý Pull Request events ---
-    if event_type != "pull_request":
-        return {"message": f"Event '{event_type}' bỏ qua (chỉ xử lý pull_request)"}
-
     try:
         data = json.loads(payload_bytes)
-        action = data.get("action", "")
 
+        # ── Đồng bộ GitHub App installations ──────────────────────────────
+        if event_type == "installation":
+            action = data.get("action", "")
+            inst = data.get("installation", {})
+            account = (inst.get("account") or {}).get("login", "")
+            inst_id = inst.get("id")
+            if inst_id and account:
+                if action in ("created", "unsuspend"):
+                    repos = [r.get("full_name") for r in data.get("repositories", []) if r.get("full_name")]
+                    async with AsyncSessionLocal() as db:
+                        await crud.upsert_installation(db, inst_id, account, repos, is_active=True)
+                elif action in ("deleted", "suspend"):
+                    async with AsyncSessionLocal() as db:
+                        await crud.set_installation_active(db, inst_id, False)
+            return {"message": f"installation '{action}' đã được ghi nhận"}
+
+        if event_type == "installation_repositories":
+            action = data.get("action", "")
+            inst = data.get("installation", {})
+            inst_id = inst.get("id")
+            account = (inst.get("account") or {}).get("login", "")
+            added = [r.get("full_name") for r in data.get("repositories_added", []) if r.get("full_name")]
+            removed = [r.get("full_name") for r in data.get("repositories_removed", []) if r.get("full_name")]
+            if inst_id:
+                async with AsyncSessionLocal() as db:
+                    if action == "added":
+                        await crud.upsert_installation(db, inst_id, account, added, is_active=True)
+                    elif action == "removed":
+                        await crud.remove_installation_repos(db, inst_id, removed)
+            return {"message": f"installation_repositories '{action}': +{len(added)} -{len(removed)}"}
+
+        # ── Chỉ xử lý Pull Request events ─────────────────────────────────
+        if event_type != "pull_request":
+            return {"message": f"Event '{event_type}' bỏ qua (chỉ xử lý pull_request)"}
+
+        action = data.get("action", "")
         if action not in ["opened", "synchronize", "reopened"]:
             return {"message": f"Action '{action}' bỏ qua"}
 
         pr = data.get("pull_request", {})
+        repo_full_name = data.get("repository", {}).get("full_name", "")
+        repo_owner = repo_full_name.split("/")[0] if repo_full_name else ""
         pr_info = {
             "number": pr.get("number"),
             "title": pr.get("title", ""),
             "url": pr.get("html_url", ""),
             "author": pr.get("user", {}).get("login", "unknown"),
-            "repo": data.get("repository", {}).get("full_name", ""),
+            "repo": repo_full_name,
+            "repo_full_name": repo_full_name,
+            "installation_id": (data.get("installation") or {}).get("id"),
         }
 
-        # --- Lấy code diff ---
+        # ── Multi-user: kiểm tra quota của chủ repo ──────────────────────
+        account_login = ((data.get("installation") or {}).get("account") or {}).get("login") or repo_owner
+        async with AsyncSessionLocal() as db:
+            owner = await crud.get_installation_owner(db, account_login)
+            if owner and not await crud.check_and_consume_quota(db, owner):
+                # Hết lượt Free: comment nhẹ nhàng lên PR và dừng quét
+                msg = (
+                    f"👋 @{pr_info['author']} — Hệ thống đã dùng hết **{owner.monthly_scan_limit} lượt review miễn phí** trong tháng này của repo `{repo_full_name}`.\n\n"
+                    "PR này sẽ không được quét tự động. Vui lòng nâng gói hoặc thử lại vào tháng sau. Cảm ơn bạn! 🙏"
+                )
+                await _post_comment_with_token(pr_info, msg)
+                return {"message": "Quota Free đã hết — đã thông báo lên PR, bỏ qua quét."}
+
+        # ── Lấy code diff (token App động, fallback GITHUB_TOKEN) ────────
         if settings.MOCK_MODE:
-            # Dùng mock data khi đang dev
             code_diff = MOCK_CODE_DIFF
             print(f"🧪 [Webhook] MOCK_MODE: dùng mock diff cho PR #{pr_info['number']}")
         else:
-            # Lấy diff thật từ GitHub API
+            token = await github_app_auth.get_installation_token(pr_info["installation_id"]) \
+                if pr_info["installation_id"] else None
             try:
-                gh = GitHubClient(repo=pr_info["repo"])
+                gh = GitHubClient(token=token, repo=pr_info["repo"])
                 code_diff = gh.build_code_diff(pr_info["number"])
             except Exception as e:  # không review bằng dữ liệu giả; GitHub sẽ cho redeliver
                 raise HTTPException(status_code=502, detail=f"Không lấy được diff từ GitHub: {e}")
@@ -245,6 +297,18 @@ async def github_webhook(request: Request, background_tasks: BackgroundTasks):
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+async def _post_comment_with_token(pr_info: dict, body: str):
+    """Post comment lên PR bằng token App động (fallback GITHUB_TOKEN)."""
+    try:
+        token = None
+        if pr_info.get("installation_id"):
+            token = await github_app_auth.get_installation_token(pr_info["installation_id"])
+        gh = GitHubClient(token=token, repo=pr_info["repo"])
+        gh.post_pr_comment(pr_info["number"], body)
+    except Exception as e:
+        print(f"⚠️  [Webhook] Không post được comment lên GitHub: {e}")
 
 
 @webhook_router.post("/review/mock",

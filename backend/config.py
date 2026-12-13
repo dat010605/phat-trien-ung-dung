@@ -19,6 +19,11 @@ class Settings(BaseSettings):
     GITHUB_CLIENT_SECRET: str = ""
     GITHUB_REDIRECT_URI: str = "http://127.0.0.1:8000/api/auth/github/callback"
 
+    # ===== GitHub App (multi-user, dynamic installation tokens) =====
+    GITHUB_APP_ID: str = ""
+    GITHUB_APP_SLUG: str = ""
+    GITHUB_APP_PRIVATE_KEY_PATH: str = "./data/github-app.private-key.pem"
+
     # ===== Security / Auth =====
     AUTH_SECRET_KEY: str  # bắt buộc, >= 16 ký tự: openssl rand -hex 32
     ADMIN_USERNAME: str = "admin"
