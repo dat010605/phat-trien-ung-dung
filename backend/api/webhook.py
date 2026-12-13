@@ -273,11 +273,27 @@ async def github_webhook(request: Request, background_tasks: BackgroundTasks):
         else:
             token = await github_app_auth.get_installation_token(pr_info["installation_id"]) \
                 if pr_info["installation_id"] else None
+            token = token or settings.GITHUB_TOKEN
+            if not token:
+                raise HTTPException(
+                    status_code=502,
+                    detail="Không có installation token (GitHub App chưa cấu hình) và GITHUB_TOKEN cũng trống.",
+                )
             try:
                 gh = GitHubClient(token=token, repo=pr_info["repo"])
                 code_diff = gh.build_code_diff(pr_info["number"])
             except Exception as e:  # không review bằng dữ liệu giả; GitHub sẽ cho redeliver
                 raise HTTPException(status_code=502, detail=f"Không lấy được diff từ GitHub: {e}")
+
+            print(f"📄 [Webhook] Diff PR #{pr_info['number']} [{pr_info['repo']}]: {len(code_diff)} ký tự")
+            if not code_diff.strip():
+                raise HTTPException(
+                    status_code=502,
+                    detail=(
+                        f"PR #{pr_info['number']} trả về diff rỗng. "
+                        "Kiểm tra quyền 'Contents: read' + 'Pull requests: read' của GitHub App."
+                    ),
+                )
 
         # --- Tối ưu hóa Tuần 10: Enqueue vào Async Queue (< 20ms response) ---
         enqueue_res = await async_pr_queue.enqueue(pr_info, code_diff)
@@ -321,7 +337,7 @@ async def run_mock_review(_user=Depends(get_current_user_dep)):
     Dùng để demo kết quả mượt mà, phản hồi ngay lập tức.
     """
     enqueue_res = await async_pr_queue.enqueue(
-        MOCK_PULL_REQUEST,
+        {**MOCK_PULL_REQUEST, "platform": "mock"},
         MOCK_CODE_DIFF
     )
     return {

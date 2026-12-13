@@ -253,9 +253,10 @@ class SequentialPipeline:
             elapsed = time.monotonic() - t0
             return PipelineStep(
                 agent_name="reviewer",
-                status="success",
+                status="failed" if result.get("error") else "success",
                 result=result,
                 elapsed_seconds=round(elapsed, 2),
+                error=result.get("error"),
             )
         except Exception as e:
             elapsed = time.monotonic() - t0
@@ -284,9 +285,10 @@ class SequentialPipeline:
             elapsed = time.monotonic() - t0
             return PipelineStep(
                 agent_name="security",
-                status="success",
+                status="failed" if result.get("error") else "success",
                 result=result,
                 elapsed_seconds=round(elapsed, 2),
+                error=result.get("error"),
             )
         except Exception as e:
             elapsed = time.monotonic() - t0
@@ -310,9 +312,10 @@ class SequentialPipeline:
             elapsed = time.monotonic() - t0
             return PipelineStep(
                 agent_name="qa",
-                status="success",
+                status="failed" if result.get("error") else "success",
                 result=result,
                 elapsed_seconds=round(elapsed, 2),
+                error=result.get("error"),
             )
         except Exception as e:
             elapsed = time.monotonic() - t0

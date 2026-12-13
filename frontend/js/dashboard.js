@@ -312,10 +312,10 @@ function navigate(pageId, element) {
   }
 
   const titles = {
-    'dashboard': 'Màn hình 1: Tổng Quan & Thống Kê',
-    'prs': 'Màn hình 2: Danh Sách & Chi Tiết Pull Request (Trọng Tâm Demo)',
-    'history-chat': 'Màn hình 3: Lịch Sử Hội Thoại & Chat Trực Tiếp Với AI',
-    'settings': 'Màn hình 4: Cấu Hình Kết Nối & Repositories'
+    'dashboard': 'Tổng Quan & Thống Kê',
+    'prs': 'Danh Sách & Chi Tiết Pull Request',
+    'history-chat': 'Lịch Sử Hội Thoại & Chat Trực Tiếp Với AI',
+    'settings': 'Cấu Hình Kết Nối & Repositories'
   };
   const titleEl = document.getElementById('page-title');
   if (titleEl) titleEl.innerText = titles[pageId] || 'DevSecOps Dashboard';

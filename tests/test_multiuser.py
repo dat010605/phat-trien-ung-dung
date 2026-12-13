@@ -123,3 +123,21 @@ async def test_api_hides_other_users_prs(client, db):
     assert data_a["total"] == 0
     assert data_b["total"] == 1
     assert data_b["items"][0]["repo_name"] == repo_b
+
+
+def test_build_code_diff_fetches_content_when_patch_missing(monkeypatch):
+    """File lớn/binary không có patch → phải đọc nội dung qua Contents API."""
+    from core.github_client import GitHubClient
+
+    gh = GitHubClient(token="t", repo="owner/repo")
+    monkeypatch.setattr(gh, "get_pr_files", lambda n: [
+        {"filename": "app/login.py", "status": "modified",
+         "additions": 3, "deletions": 0, "patch": ""},
+    ])
+    monkeypatch.setattr(gh, "get_pull_request", lambda n: {"head_sha": "abc123"})
+    monkeypatch.setattr(gh, "get_file_content", lambda path, ref=None: "password = 'admin'\n")
+
+    diff = gh.build_code_diff(1)
+    assert "Nội dung đầy đủ của app/login.py" in diff
+    assert "password = 'admin'" in diff
+

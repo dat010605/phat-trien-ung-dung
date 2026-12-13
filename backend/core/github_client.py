@@ -10,6 +10,7 @@ Chức năng:
 """
 import hmac
 import hashlib
+import base64
 import requests
 import sys
 import os
@@ -121,6 +122,15 @@ class GitHubClient:
         files = self.get_pr_files(pr_number)
         lines = []
 
+        # GitHub bỏ trường "patch" với file lớn/binary → lấy nội dung đầy đủ qua Contents API
+        head_sha = None
+        if any(not (f.get("patch") or "").strip() and f.get("status") != "removed" for f in files):
+            try:
+                head_sha = self.get_pull_request(pr_number).get("head_sha")
+            except Exception:
+                head_sha = None
+
+        fetched = 0
         for f in files:
             filename = f["filename"]
             status = f["status"]
@@ -130,6 +140,14 @@ class GitHubClient:
             lines.append(f"--- Status: {status} | +{f['additions']} -{f['deletions']}")
             if patch:
                 lines.append(patch)
+            elif status != "removed" and head_sha and fetched < 10:
+                fetched += 1
+                content = self.get_file_content(filename, head_sha)
+                if content:
+                    lines.append(f"@@ Nội dung đầy đủ của {filename} @@")
+                    lines.append(content[:6000])
+                else:
+                    lines.append("(Không đọc được nội dung file — kiểm tra quyền Contents: read)")
             else:
                 lines.append("(Binary file hoặc không có thay đổi text)")
 
@@ -140,6 +158,24 @@ class GitHubClient:
             diff_text = diff_text[:max_chars] + f"\n\n... (truncated, {len(diff_text)} total chars)"
 
         return diff_text
+
+    def get_file_content(self, path: str, ref: str = None) -> str:
+        """
+        Đọc nội dung file qua Contents API (dùng cho file lớn không có patch).
+
+        Returns:
+            str: nội dung file, rỗng nếu không đọc được (binary/404).
+        """
+        try:
+            params = {"ref": ref} if ref else None
+            url = f"{self.BASE_URL}/repos/{self.repo}/contents/{path}"
+            resp = self.session.get(url, params=params, timeout=30,
+                                    headers={"Accept": "application/vnd.github.raw+json"})
+            if resp.status_code != 200:
+                return ""
+            return resp.text
+        except Exception:
+            return ""
 
     # ==========================================================================
     # PHẦN 3: Post Comment lên PR

@@ -16,7 +16,7 @@ import asyncio
 import time
 import uuid
 from typing import Dict, Any, List, Optional
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, asdict
 from datetime import datetime
 
 from core.week10_logger import w10logger
@@ -34,6 +34,7 @@ class QueueTask:
     code_diff: str
     platform: str = "github"
     status: str = "queued"          # "queued" | "processing" | "completed" | "failed"
+    installation_id: Optional[int] = None
     enqueued_at: float = field(default_factory=time.time)
     started_at: Optional[float] = None
     completed_at: Optional[float] = None
@@ -124,6 +125,7 @@ class AsyncPRQueue:
             author=author,
             code_diff=code_diff,
             platform=platform,
+            installation_id=pr_data.get("installation_id"),
             status="queued"
         )
 
@@ -228,7 +230,7 @@ class AsyncPRQueue:
         from config import settings
 
         # Chuẩn bị context
-        code_diff = task.code_diff or MOCK_CODE_DIFF
+        code_diff = task.code_diff or ""
 
         async with AsyncSessionLocal() as db:
             # 1. Tạo session
@@ -329,16 +331,77 @@ class AsyncPRQueue:
                 }
             else:
                 # Production Live Pipeline
+                if not task.code_diff or not task.code_diff.strip():
+                    # Diff rỗng → lấy lại từ GitHub bằng installation token (fallback GITHUB_TOKEN)
+                    task.code_diff = await self._fetch_code_diff(task)
+                    code_diff = task.code_diff
+                    w10logger.info(f"[Worker] Refetch diff cho PR #{task.pr_number}: {len(code_diff)} chars")
+
+                if not code_diff.strip():
+                    if settings.MOCK_MODE:
+                        code_diff = MOCK_CODE_DIFF
+                    else:
+                        raise RuntimeError(
+                            f"Không lấy được diff/nội dung file của PR #{task.pr_number} [{task.repo_name}]. "
+                            "Kiểm tra quyền 'Contents: read' của GitHub App và installation token."
+                        )
+                context.code_diff = code_diff
+
                 pipeline = SequentialPipeline()
                 pipeline_result = await pipeline.run(context)
+
+                # Agent tự nuốt lỗi API và trả về issues rỗng → không được coi là "PR sạch"
+                agent_errors = [
+                    f"{name}: {res.get('error')}"
+                    for name, res in (("reviewer", pipeline_result.get("reviewer", {})),
+                                      ("security", pipeline_result.get("security", {})),
+                                      ("qa", pipeline_result.get("qa", {})))
+                    if isinstance(res, dict) and res.get("error")
+                ]
+                if agent_errors:
+                    w10logger.error(f"Agent lỗi khi review PR #{task.pr_number}: {' | '.join(agent_errors)}")
+                if len(agent_errors) == 3:
+                    raise RuntimeError(
+                        "Cả 3 Agent đều lỗi (kiểm tra GEMINI_API_KEY và GEMINI_MODEL): "
+                        + " | ".join(agent_errors)
+                    )
+
                 orchestrator = DiscussionOrchestrator()
-                discussion_res = await orchestrator.conduct_discussion(context, pipeline_result)
-                pipeline_result["discussion"] = discussion_res
+                sandbox_results = []
+                sec_for_orch = {
+                    "agent": "security",
+                    "summary": pipeline_result["security"].get("summary", ""),
+                    "issues": pipeline_result["security"].get("vulnerabilities", []),
+                }
+                consensus = await orchestrator.run_discussion(
+                    reviewer_result=pipeline_result["reviewer"],
+                    security_result=sec_for_orch,
+                    qa_result=pipeline_result["qa"],
+                    sandbox_results=sandbox_results,
+                    pr_info={"number": task.pr_number, "title": task.pr_title},
+                )
+                pipeline_result["discussion"] = self._consensus_to_dict(consensus)
+
                 report_gen = FinalReportGenerator()
-                report_md = report_gen.generate(context, pipeline_result, discussion_res)
-                pipeline_result["final_report"] = report_md
+                report_data = report_gen.generate(
+                    pr_info={"number": task.pr_number, "title": task.pr_title},
+                    reviewer_result=pipeline_result["reviewer"],
+                    security_result=sec_for_orch,
+                    qa_result=pipeline_result["qa"],
+                    sandbox_results=sandbox_results,
+                    consensus=consensus,
+                )
+                pipeline_result["final_report"] = report_data.get("full_report") or ""
 
             # 5. Lưu DB & Post comment qua Week 9 Integration
+            #    dry_run=False khi PR thật + có token → post comment LIVE lên GitHub
+            live_token = None
+            is_mock_pr = task.platform == "mock" or task.repo_name == "unknown/repo" or task.pr_number == 0
+            if not settings.MOCK_MODE and not is_mock_pr:
+                if task.installation_id:
+                    from core import github_app_auth
+                    live_token = await github_app_auth.get_installation_token(task.installation_id)
+                live_token = live_token or settings.GITHUB_TOKEN
             integrator = Week9PipelineIntegration(db, settings)
             post_res = await integrator.run_post_pipeline(
                 session_id=db_session.id,
@@ -351,7 +414,8 @@ class AsyncPRQueue:
                     "pr_status": "open"
                 },
                 pipeline_result=pipeline_result,
-                dry_run=True  # Dry-run an toàn
+                github_token=live_token,
+                dry_run=live_token is None,
             )
 
             task.result_summary = {
@@ -360,8 +424,43 @@ class AsyncPRQueue:
                                 len(pipeline_result.get("security", {}).get("vulnerabilities", [])),
                 "tests_passed": pipeline_result.get("qa", {}).get("tests_passed", 0),
                 "tests_failed": pipeline_result.get("qa", {}).get("tests_failed", 0),
+                "agent_errors": [
+                    f"{name}: {res.get('error')}"
+                    for name, res in (("reviewer", pipeline_result.get("reviewer", {})),
+                                      ("security", pipeline_result.get("security", {})),
+                                      ("qa", pipeline_result.get("qa", {})))
+                    if isinstance(res, dict) and res.get("error")
+                ],
                 "post_result": post_res.get("steps_completed", [])
             }
+
+    async def _fetch_code_diff(self, task: QueueTask) -> str:
+        """Lấy lại diff/file PR từ GitHub khi task không mang diff (worker fallback)."""
+        from config import settings
+        from core import github_app_auth
+        from core.github_client import GitHubClient
+
+        token = None
+        if task.installation_id:
+            token = await github_app_auth.get_installation_token(task.installation_id)
+        token = token or settings.GITHUB_TOKEN
+        if not token or not task.repo_name or task.repo_name in ("unknown/repo", "example/myapp"):
+            return ""
+        try:
+            return await asyncio.to_thread(
+                GitHubClient(token=token, repo=task.repo_name).build_code_diff,
+                task.pr_number,
+            )
+        except Exception as e:
+            w10logger.error(f"Không refetch được diff PR #{task.pr_number} [{task.repo_name}]: {e}")
+            return ""
+
+    @staticmethod
+    def _consensus_to_dict(consensus) -> dict:
+        """ConsensusResult (dataclass) → dict mà Week9PipelineIntegration đọc được."""
+        data = asdict(consensus)
+        data["rounds"] = data.get("discussion_rounds", [])
+        return data
 
     def get_status(self) -> Dict[str, Any]:
         """Lấy tình trạng hiện thời của hàng đợi."""
