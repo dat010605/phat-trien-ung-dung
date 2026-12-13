@@ -1,0 +1,27 @@
+{
+  "git": {
+    "provider": "GitHub",
+    "personal_access_token": "ghp_mockTokenDevSecOpsAutomatedReviewer2026",
+    "webhook_url": "http://localhost:8000/webhook/github",
+    "webhook_secret": "my-secret-token",
+    "auto_comment_pr": true
+  },
+  "ai": {
+    "provider": "Google Gemini",
+    "model": "gemini-3.5-flash-lite",
+    "api_key_masked": "AIzaSy...****...8w_0",
+    "temperature": 0.2,
+    "max_output_tokens": 4096
+  },
+  "sandbox": {
+    "default_language": "python",
+    "supported_languages": [
+      "python",
+      "nodejs"
+    ],
+    "timeout_seconds": 30,
+    "memory_limit_mb": 512,
+    "enable_network_isolation": true
+  },
+  "repositories": []
+}

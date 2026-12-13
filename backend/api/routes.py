@@ -9,7 +9,9 @@ import sys, os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from database.database import get_db
+from sqlalchemy import select
 from database import crud
+from database.models import Issue, ReviewSession
 
 router = APIRouter()
 
@@ -287,3 +289,22 @@ async def get_pipeline_status(db: AsyncSession = Depends(get_db)):
             for s in sessions[:5]
         ]
     }
+
+
+@router.get("/issues", summary="Lịch sử lỗi của mọi review session (cho trang Lịch sử)")
+async def get_all_issues(limit: int = Query(200, ge=1, le=1000), db: AsyncSession = Depends(get_db)):
+    q = (select(Issue, ReviewSession.repo_name)
+         .join(ReviewSession, Issue.session_id == ReviewSession.id)
+         .where(Issue.is_false_positive.is_(False))
+         .order_by(Issue.id.desc()).limit(limit))
+    return {"issues": [
+        {
+            "created_at": i.created_at.isoformat() if i.created_at else "",
+            "repository": repo or "",
+            "issue_title": i.title,
+            "severity": (i.agreed_severity or i.severity or "").upper(),
+            "agent": i.source_agents or i.issue_type,
+            "status": "Open",
+        }
+        for i, repo in (await db.execute(q)).all()
+    ]}

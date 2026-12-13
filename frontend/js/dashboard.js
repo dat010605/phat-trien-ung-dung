@@ -551,12 +551,32 @@ function closeFaqModal() {
 }
 
 // ── 5. MÀN HÌNH 2: PULL REQUESTS & CHI TIẾT 2 CỘT ───────────────────────────
+// Chuyển session backend (điểm 0-100) sang dạng giao diện dùng (điểm /10)
+function mapSession(s) {
+  return {
+    session_id: s.id, pr_id: s.pr_number, pr_title: s.pr_title, repository: s.repo_name || '',
+    branch: '', author: s.author, quality_score: (s.overall_score || 0) / 10, status: s.status,
+  };
+}
+
+// Mỗi round thảo luận -> tin nhắn của từng agent + phán quyết
+function roundsToMessages(rounds) {
+  const out = [];
+  rounds.forEach(r => {
+    Object.entries(r.arguments || {}).forEach(([agent, v]) =>
+      out.push({ agent_role: agent, speaker: agent, round: r.round_number, message: typeof v === 'string' ? v : JSON.stringify(v) }));
+    if (r.verdict || r.reasoning)
+      out.push({ agent_role: 'Moderator', speaker: 'Moderator', round: r.round_number, message: [r.verdict, r.reasoning].filter(Boolean).join('\n\n') });
+  });
+  return out;
+}
+
 async function loadPullRequests() {
   try {
-    const res = await fetch('/api/history/prs');
+    const res = await fetch('/api/sessions');
     if (!res.ok) throw new Error('Cannot load PRs');
     const data = await res.json();
-    allPrsList = data.prs || [];
+    allPrsList = (Array.isArray(data) ? data : []).map(mapSession);
   } catch (e) {
     allPrsList = [];
   }
@@ -594,10 +614,10 @@ function renderPrTable(prs) {
         <td class="py-3 px-4 font-mono text-cyan-400 font-bold">#${escapeHtml(pr.pr_id)}</td>
         <td class="py-3 px-4 font-medium text-white">${escapeHtml(pr.pr_title || 'Pull Request Review')}</td>
         <td class="py-3 px-4 text-gray-400 font-mono text-[11px]">${escapeHtml(pr.repository)}</td>
-        <td class="py-3 px-4 text-gray-300 font-mono">${escapeHtml(pr.branch || 'main')}</td>
+        <td class="py-3 px-4 text-gray-300 font-mono">${escapeHtml(pr.branch || '-')}</td>
         <td class="py-3 px-4 text-gray-300">${escapeHtml(pr.author || 'unknown')}</td>
         <td class="py-3 px-4 text-center font-bold font-mono ${pr.quality_score >= 7 ? 'text-emerald-400' : 'text-amber-400'}">
-          ${pr.quality_score != null ? pr.quality_score.toFixed(1) : '8.0'}/10
+          ${pr.quality_score != null ? pr.quality_score.toFixed(1) : '--'}/10
         </td>
         <td class="py-3 px-4 text-center">${statusBadge}</td>
         <td class="py-3 px-4 text-right">
@@ -625,9 +645,20 @@ async function selectPrForDetail(sessionIdOrPrId) {
 
   let sessionData = null;
   try {
-    const res = await fetch(`/api/history/sessions/${sessionIdOrPrId}`);
-    if (res.ok) {
-      sessionData = await res.json();
+    const sid = encodeURIComponent(sessionIdOrPrId);
+    const [sr, dr, rr] = await Promise.all([
+      fetch(`/api/sessions/${sid}`),
+      fetch(`/api/history/pr/${sid}/discussion`),
+      fetch(`/api/history/pr/${sid}/report?format=markdown`),
+    ]);
+    if (sr.ok) {
+      const s = (await sr.json()).session;
+      const base = allPrsList.find(p => String(p.session_id) === String(s.id)) || mapSession(s);
+      sessionData = { session: {
+        ...base,
+        discussions: dr.ok ? roundsToMessages((await dr.json()).rounds || []) : [],
+        final_report_markdown: rr.ok ? await rr.text() : '',
+      } };
     }
   } catch (e) {}
 
@@ -645,8 +676,8 @@ async function selectPrForDetail(sessionIdOrPrId) {
 
 
 function renderPrDetailView(pr) {
-  document.getElementById('selected-pr-title').innerText = `#${pr.pr_id || 101} — ${pr.pr_title || 'Review Report'}`;
-  document.getElementById('selected-pr-meta').innerText = `Repository: ${pr.repository || 'techcorp/web-portal'} | Nhánh: ${pr.branch || 'main'} | Tác giả: ${pr.author || 'dev_nguyen'}`;
+  document.getElementById('selected-pr-title').innerText = `#${pr.pr_id} — ${pr.pr_title || 'Review Report'}`;
+  document.getElementById('selected-pr-meta').innerText = `Repository: ${pr.repository || '-'} | Nhánh: ${pr.branch || '-'} | Tác giả: ${pr.author || '-'}`;
   
   const statusEl = document.getElementById('selected-pr-status');
   if (pr.status === 'APPROVED' || pr.quality_score >= 7.0) {
@@ -694,7 +725,7 @@ function renderPrDetailView(pr) {
   const markdownText = pr.final_report_markdown || pr.final_report || "# Final Report chưa được tạo";
   
   if (typeof marked !== 'undefined' && marked.parse) {
-    reportContainer.innerHTML = marked.parse(markdownText);
+    reportContainer.innerHTML = marked.parse(escapeHtml(markdownText));
   } else {
     reportContainer.innerText = markdownText;
   }
@@ -716,7 +747,7 @@ function simulateGitComment() {
 // ── 6. MÀN HÌNH 3: LỊCH SỬ & LIVE CHAT VỚI AI ──────────────────────────────
 async function loadHistoryIssues() {
   try {
-    const res = await fetch('/api/history/issues');
+    const res = await fetch('/api/issues');
     if (res.ok) {
       const data = await res.json();
       allIssuesList = data.issues || [];
@@ -746,11 +777,11 @@ function renderHistoryTable(issues) {
 
     return `
       <tr class="hover:bg-gray-800/40 transition-colors">
-        <td class="py-3 px-4 text-gray-400 font-mono text-[11px]">${iss.created_at || '2026-11-29'}</td>
-        <td class="py-3 px-4 font-mono text-cyan-400">${iss.repository || 'techcorp/web-portal'}</td>
-        <td class="py-3 px-4 font-medium text-gray-200">${iss.issue_title || iss.description}</td>
+        <td class="py-3 px-4 text-gray-400 font-mono text-[11px]">${escapeHtml((iss.created_at || '').slice(0, 10))}</td>
+        <td class="py-3 px-4 font-mono text-cyan-400">${escapeHtml(iss.repository)}</td>
+        <td class="py-3 px-4 font-medium text-gray-200">${escapeHtml(iss.issue_title || iss.description)}</td>
         <td class="py-3 px-4">${sevBadge}</td>
-        <td class="py-3 px-4 text-gray-300 font-mono text-[11px]">${iss.agent || 'SecurityAgent'}</td>
+        <td class="py-3 px-4 text-gray-300 font-mono text-[11px]">${escapeHtml(iss.agent)}</td>
         <td class="py-3 px-4 text-right">
           <span class="text-xs ${iss.status === 'Resolved' ? 'text-emerald-400' : 'text-amber-400'}">
             ${iss.status === 'Resolved' ? '✅ Đã khắc phục' : '⏳ Đang sửa'}
