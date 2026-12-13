@@ -582,9 +582,12 @@ function mapSession(s) {
 // Mỗi round thảo luận -> tin nhắn của từng agent + phán quyết
 function roundsToMessages(rounds) {
   const out = [];
+  const labels = { reviewer: 'Reviewer', security: 'Security', qa: 'QA', orchestrator: 'Moderator' };
   rounds.forEach(r => {
-    Object.entries(r.arguments || {}).forEach(([agent, v]) =>
-      out.push({ agent_role: agent, speaker: agent, round: r.round_number, message: typeof v === 'string' ? v : JSON.stringify(v) }));
+    Object.entries(r.arguments || {}).forEach(([agent, v]) => {
+      const speaker = labels[agent] || agent;
+      out.push({ agent_role: speaker, speaker, round: r.round_number, message: typeof v === 'string' ? v : JSON.stringify(v) });
+    });
     if (r.verdict || r.reasoning)
       out.push({ agent_role: 'Moderator', speaker: 'Moderator', round: r.round_number, message: [r.verdict, r.reasoning].filter(Boolean).join('\n\n') });
   });

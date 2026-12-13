@@ -309,10 +309,31 @@ class AsyncPRQueue:
                         "rounds": [
                             {
                                 "round_number": 1,
-                                "topic": "Initial Findings",
+                                "topic": "Introduction & Initial Findings",
                                 "participants": ["reviewer", "security", "qa"],
                                 "arguments": {"reviewer": "Phát hiện 1 lỗi logic.", "security": "Phát hiện 1 lỗ hổng bảo mật.", "qa": "12 tests passed."},
                                 "verdict": "Tổng hợp findings từ 3 agent."
+                            },
+                            {
+                                "round_number": 2,
+                                "topic": "Cross-Agent Validation",
+                                "participants": ["reviewer", "security", "qa"],
+                                "arguments": {"reviewer": "Issue validation đầu vào trùng với Security Agent.", "security": "Lỗ hổng xác thực có backing từ Reviewer.", "qa": "Không có test failure đối nghịch."},
+                                "verdict": "2/2 issues được xác nhận đa-agent."
+                            },
+                            {
+                                "round_number": 3,
+                                "topic": "Sandbox Execution Integration",
+                                "participants": ["reviewer", "security", "qa"],
+                                "arguments": {"reviewer": "Sandbox results xác nhận issue logic.", "security": "Không có test fail chỉ ra code path lỗ hổng.", "qa": "12 passed, 0 failed. Pass rate 100%."},
+                                "verdict": "Sandbox chạy 1 suite: 12 test passed, 0 failed, 0 errors."
+                            },
+                            {
+                                "round_number": 4,
+                                "topic": "False Positive Elimination",
+                                "participants": ["reviewer", "security", "qa"],
+                                "arguments": {"reviewer": "Đồng ý loại 0 false positives.", "security": "Xác nhận việc loại FP.", "qa": "Test results không contradict các issue xác nhận."},
+                                "verdict": "Loại bỏ 0 false positives. Còn lại 2 issues xác nhận."
                             },
                             {
                                 "round_number": 5,

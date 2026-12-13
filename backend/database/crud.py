@@ -323,20 +323,23 @@ async def save_conversation(db: AsyncSession, session_id: int,
 
 async def save_discussion_rounds_bulk(db: AsyncSession, session_id: int,
                                        rounds: list):
-    """Lưu 5 vòng thảo luận từ DiscussionOrchestrator."""
+    """Lưu 5 vòng thảo luận từ DiscussionOrchestrator.
+
+    Nhận cả dataclass DiscussionRound lẫn dict (asdict() trong _consensus_to_dict).
+    """
+    def field(r, name, default):
+        return r.get(name, default) if isinstance(r, dict) else getattr(r, name, default)
+
     for r in rounds:
-        args_json = json.dumps(
-            r.arguments if hasattr(r, "arguments") else {},
-            ensure_ascii=False
-        )
+        participants = field(r, "participants", [])
         dr = DiscussionRound(
             session_id=session_id,
-            round_number=r.round_number if hasattr(r, "round_number") else 0,
-            topic=r.topic if hasattr(r, "topic") else "",
-            participants=",".join(r.participants) if hasattr(r, "participants") else "",
-            arguments_json=args_json,
-            verdict=r.verdict if hasattr(r, "verdict") else "",
-            reasoning=r.reasoning if hasattr(r, "reasoning") else "",
+            round_number=field(r, "round_number", 0),
+            topic=field(r, "topic", ""),
+            participants=participants if isinstance(participants, str) else ",".join(participants),
+            arguments_json=json.dumps(field(r, "arguments", {}), ensure_ascii=False),
+            verdict=field(r, "verdict", ""),
+            reasoning=field(r, "reasoning", ""),
         )
         db.add(dr)
 
